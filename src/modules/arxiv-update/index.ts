@@ -8,6 +8,7 @@ export function isUpdateMenuVisible(
   knownPreprint: boolean[],
   alwaysShowButton: boolean,
 ): boolean {
+  if (knownPreprint.length === 0) return false;
   return alwaysShowButton
     ? knownPreprint.some(Boolean)
     : knownPreprint.every(Boolean);

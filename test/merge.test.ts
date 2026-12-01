@@ -164,6 +164,19 @@ describe("merge", function () {
     assert.equal(mergedItem.getField("extra"), "");
   });
 
+  it("should trim whitespace around comma-separated reservedKeys", async function () {
+    setPluginPref("merge.reservedKeys", "collections, extra ");
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintExtra: "Citations: 53",
+      publishedExtra: "Published note",
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("extra"), "Citations: 53");
+  });
+
   it("should trash unannotated PDFs and keep annotated ones when merge.trashUnannotatedPDF is enabled", async function () {
     setPluginPref("merge.trashUnannotatedPDF", true);
     const { preprintItem, publishedItem } = await createMergeItems();

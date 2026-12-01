@@ -75,10 +75,11 @@ export class UpdateDialog {
           UpdateDialog.drawer?.open(row.id);
         },
         onActivate: (_, items) => {
-          const paperId = UpdateDialog.manager.getRows()[items[0]].id;
+          const row = UpdateDialog.manager.getRows()[items[0]];
+          if (!row) return;
           const win = Zotero.getMainWindow();
           if (win) {
-            void win.ZoteroPane.selectItem(paperId);
+            void win.ZoteroPane.selectItem(row.id);
             win.focus();
           }
         },
@@ -129,6 +130,7 @@ export class UpdateDialog {
 
   static getRowData(index: number): { title: string; status: string } {
     const data = UpdateDialog.manager.getRows()[index];
+    if (!data) return { title: "", status: "" };
     let message = getString("update-status", data.status);
     if (data.message) {
       message += ": " + data.message;
@@ -149,6 +151,7 @@ export class UpdateDialog {
     const manager = UpdateDialog.manager;
     if (!document || !manager) return;
     const data = manager.getRows()[index];
+    if (!data) return;
     const color = STATUS_COLOR[simplifyUpdateStatus(data.status)];
 
     const div = document.createElement("span");

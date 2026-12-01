@@ -279,6 +279,11 @@ describe("update-dialog", function () {
       assert.isFalse(isUpdateMenuVisible([true, false], false));
       assert.isTrue(isUpdateMenuVisible([true, true], false));
     });
+
+    it("hides when nothing is selected", function () {
+      assert.isFalse(isUpdateMenuVisible([], false));
+      assert.isFalse(isUpdateMenuVisible([], true));
+    });
   });
 
   describe("UpdateManager.createUpdateTasks", function () {

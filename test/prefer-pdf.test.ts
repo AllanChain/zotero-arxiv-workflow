@@ -1,5 +1,6 @@
 import { assert } from "chai";
 import type Addon from "@/addon";
+import { PreferPDF } from "@/modules/prefer-pdf";
 import { clearLibrary, createPDFAttachment, getPlugin } from "./helpers";
 
 describe("prefer PDF", function () {
@@ -93,5 +94,31 @@ describe("prefer PDF", function () {
       new Date(link.dateAdded).getTime(),
       "Non-PDF attachments should be ignored when computing oldest date",
     );
+  });
+
+  it("should reject standalone PDFs in canPrefer and no-op in prefer", async function () {
+    const parentItem = new Zotero.Item("journalArticle");
+    parentItem.setField("title", "Parent article");
+    await parentItem.saveTx();
+
+    const childPDF = await createPDFAttachment(parentItem, {
+      path: "/tmp/child.pdf",
+      title: "Child PDF",
+      url: "https://example.com/child.pdf",
+    });
+
+    const standalone = new Zotero.Item("attachment");
+    standalone.libraryID = Zotero.Libraries.userLibraryID;
+    standalone.attachmentLinkMode = Zotero.Attachments.LINK_MODE_LINKED_FILE;
+    standalone.attachmentContentType = "application/pdf";
+    standalone.attachmentPath = "/tmp/standalone.pdf";
+    standalone.setField("title", "Standalone PDF");
+    await standalone.saveTx();
+
+    assert.isTrue(PreferPDF.canPrefer([childPDF]));
+    assert.isFalse(PreferPDF.canPrefer([standalone]));
+    assert.isFalse(PreferPDF.canPrefer([]));
+
+    await plugin.api.preferPDF(standalone);
   });
 });

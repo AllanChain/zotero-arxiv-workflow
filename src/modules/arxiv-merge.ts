@@ -165,7 +165,10 @@ export class arXivMerge {
     const reservedKeys = (
       getPref("merge.reservedKeys") ??
       "collections,dateAdded,dateModified,key,tags,relations"
-    ).split(",");
+    )
+      .split(",")
+      .map((key) => key.trim())
+      .filter(Boolean);
     reservedKeys.forEach((field) => {
       if (Object.hasOwn(preprintJSON, field)) {
         // @ts-expect-error TypeScript does not treat hasOwn as type guards

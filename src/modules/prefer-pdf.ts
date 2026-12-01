@@ -22,13 +22,20 @@ export class PreferPDF {
           },
           onShowing: (ev, { setVisible }) => {
             const items = Zotero.getActiveZoteroPane()?.getSelectedItems();
-            setVisible(
-              !!items && items.length === 1 && items[0].isPDFAttachment(),
-            );
+            setVisible(PreferPDF.canPrefer(items));
           },
         },
       ],
     });
+  }
+
+  static canPrefer(items: Zotero.Item[] | undefined): boolean {
+    return Boolean(
+      items &&
+      items.length === 1 &&
+      items[0].isPDFAttachment() &&
+      items[0].parentItem,
+    );
   }
 
   /* Tell Zotero to perfer selected PDF
@@ -38,7 +45,8 @@ export class PreferPDF {
    * - If it's the first-added PDF
    */
   static async prefer(selectedAttachment: Zotero.Item) {
-    const item = selectedAttachment.parentItem!;
+    const item = selectedAttachment.parentItem;
+    if (!item) return;
     let oldestPDFDate = new Date();
     for (const attachmentID of item.getAttachments()) {
       const attachment = await Zotero.Items.getAsync(attachmentID);
