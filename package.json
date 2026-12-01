@@ -40,22 +40,22 @@
     "zotero-plugin-toolkit": "^6.0.0"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^10.0.0",
     "@types/chai": "^5.2.3",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@zotero-plugin/eslint-config": "^0.6.10",
     "chai": "^6.3.0",
-    "eslint": "^10.14.0",
+    "eslint": "^10.16.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
+    "lint-staged": "^17.6.3",
     "mocha": "^12.0.3",
-    "prettier": "^3.9.10",
+    "prettier": "^3.10.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.1",
-    "zotero-plugin-scaffold": "^0.9.3",
+    "typescript-eslint": "^8.74.0",
+    "zotero-plugin-scaffold": "^0.9.4",
     "zotero-types": "^4.1.3"
   },
   "prettier": {
@@ -73,7 +73,7 @@
       }
     ]
   },
-  "packageManager": "npm@12.2.1+sha512.6ca0a6151553fc107e60f1186d9c10d57508dcde6de31292a54d4cc4e8e8ef3de25b3281274657442d7115d10df930bb3794ddcb0681cdfd9d317189abf7b63d",
+  "packageManager": "npm@12.2.3+sha512.a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5",
   "allowScripts": {
     "@swc/core@1.15.43": true,
     "es5-ext@0.10.64": true,
