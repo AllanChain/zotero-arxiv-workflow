@@ -18,7 +18,7 @@ export class PreferPDF {
           onCommand: async () => {
             const selectedAttachment =
               Zotero.getActiveZoteroPane()?.getSelectedItems()[0];
-            if (selectedAttachment) PreferPDF.prefer(selectedAttachment);
+            if (selectedAttachment) await PreferPDF.prefer(selectedAttachment);
           },
           onShowing: (ev, { setVisible }) => {
             const items = Zotero.getActiveZoteroPane()?.getSelectedItems();
@@ -52,7 +52,7 @@ export class PreferPDF {
     oldestPDFDate = new Date(oldestPDFDate.getTime() - 100);
     selectedAttachment.setField("url", item.getField("url"));
     selectedAttachment.dateAdded = oldestPDFDate.toISOString();
-    selectedAttachment.saveTx();
+    await selectedAttachment.saveTx();
     item.clearBestAttachmentState();
   }
 }

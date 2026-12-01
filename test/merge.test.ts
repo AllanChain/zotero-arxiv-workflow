@@ -5,6 +5,7 @@ import {
   clearPluginPref,
   createLinkAttachment,
   createPDFAttachment,
+  getAllItems,
   getPlugin,
   setPluginPref,
 } from "./helpers";
@@ -54,6 +55,40 @@ describe("merge", function () {
     await publishedItem.saveTx();
 
     return { preprintItem, publishedItem };
+  }
+
+  async function attachDatedPDFs(
+    preprintItem: Zotero.Item,
+    publishedItem: Zotero.Item,
+  ) {
+    const baseTime = new Date("2024-06-01T00:00:00.000Z").getTime();
+
+    const preprintPDF = await createPDFAttachment(preprintItem, {
+      path: "/tmp/preprint.pdf",
+      title: "Preprint PDF",
+      url: "https://arxiv.org/pdf/1234.5678",
+    });
+    preprintPDF.dateAdded = new Date(baseTime + 1000).toISOString();
+    await preprintPDF.saveTx();
+
+    const journalPDF = await createPDFAttachment(publishedItem, {
+      path: "/tmp/journal.pdf",
+      title: "Journal PDF",
+      url: "https://example.com/journal.pdf",
+    });
+    journalPDF.dateAdded = new Date(baseTime + 2000).toISOString();
+    await journalPDF.saveTx();
+  }
+
+  function getPDFDatesByTitle(item: Zotero.Item): Record<string, number> {
+    const dates: Record<string, number> = {};
+    for (const id of item.getAttachments()) {
+      const att = Zotero.Items.get(id);
+      if (att && att.isPDFAttachment()) {
+        dates[att.getField("title")] = new Date(att.dateAdded).getTime();
+      }
+    }
+    return dates;
   }
 
   it("should keep the arXiv URL when merge.arXivURL is enabled", async function () {
@@ -239,43 +274,53 @@ describe("merge", function () {
   it("should prefer journal PDF when mergePreferJournalPDF is enabled", async function () {
     setPluginPref("mergePreferJournalPDF", true);
     const { preprintItem, publishedItem } = await createMergeItems();
-
-    const baseTime = new Date("2024-06-01T00:00:00.000Z").getTime();
-
-    const preprintPDF = await createPDFAttachment(preprintItem, {
-      path: "/tmp/preprint.pdf",
-      title: "Preprint PDF",
-      url: "https://arxiv.org/pdf/1234.5678",
-    });
-    preprintPDF.dateAdded = new Date(baseTime + 1000).toISOString();
-    await preprintPDF.saveTx();
-
-    const journalPDF = await createPDFAttachment(publishedItem, {
-      path: "/tmp/journal.pdf",
-      title: "Journal PDF",
-      url: "https://example.com/journal.pdf",
-    });
-    journalPDF.dateAdded = new Date(baseTime + 2000).toISOString();
-    await journalPDF.saveTx();
+    await attachDatedPDFs(preprintItem, publishedItem);
 
     await plugin.api.merge(preprintItem, publishedItem, true);
 
     const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
-    const pdfIDs = mergedItem.getAttachments().filter((id: number) => {
-      const att = Zotero.Items.get(id);
-      return att && att.isPDFAttachment();
-    });
-    assert.isAtLeast(pdfIDs.length, 2, "Both PDFs should be present");
-
-    const dates: Record<string, number> = {};
-    for (const id of pdfIDs) {
-      const att = Zotero.Items.get(id);
-      dates[att.getField("title")] = new Date(att.dateAdded).getTime();
-    }
+    const dates = getPDFDatesByTitle(mergedItem);
+    assert.isAtLeast(
+      Object.keys(dates).length,
+      2,
+      "Both PDFs should be present",
+    );
     assert.isBelow(
       dates["Journal PDF"],
       dates["Preprint PDF"],
       "Journal PDF should have an earlier dateAdded than Preprint PDF",
+    );
+  });
+
+  it("should persist a preprint link attachment before merge resolves", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems();
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    const links = mergedItem
+      .getAttachments()
+      .map((id: number) => Zotero.Items.get(id))
+      .filter((att) => att && !att.isPDFAttachment());
+    assert.lengthOf(links, 1, "Preprint link attachment should be created");
+    assert.equal(links[0].getField("url"), "https://arxiv.org/abs/1234.5678");
+  });
+
+  it("should complete cleanly and keep preprint PDF earliest when mergePreferJournalPDF is disabled", async function () {
+    setPluginPref("mergePreferJournalPDF", false);
+    const { preprintItem, publishedItem } = await createMergeItems();
+    await attachDatedPDFs(preprintItem, publishedItem);
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const items = await getAllItems();
+    assert.lengthOf(items, 1, "Published item should be removed after merge");
+    const dates = getPDFDatesByTitle(items[0]);
+    assert.lengthOf(Object.keys(dates), 2, "Both PDFs should be present");
+    assert.isBelow(
+      dates["Preprint PDF"],
+      dates["Journal PDF"],
+      "Preprint PDF should keep its earlier dateAdded",
     );
   });
 });

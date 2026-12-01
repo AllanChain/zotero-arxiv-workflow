@@ -5,7 +5,7 @@ import { config } from "../../package.json";
 export class Preferences {
   @catchError
   static registerPreferences() {
-    Zotero.PreferencePanes.register({
+    return Zotero.PreferencePanes.register({
       pluginID: config.addonID,
       src: rootURI + "content/preferences.xhtml",
       stylesheets: [`chrome://${config.addonRef}/content/preferences.css`],

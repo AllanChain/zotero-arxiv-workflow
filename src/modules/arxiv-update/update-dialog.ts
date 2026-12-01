@@ -71,14 +71,14 @@ export class UpdateDialog {
           // it to the row id now and let the drawer bind to that id.
           const row = UpdateDialog.manager.getRows()[selectedRow];
           if (!row) return;
-          Zotero.getMainWindow()?.ZoteroPane.selectItem(row.id);
+          void Zotero.getMainWindow()?.ZoteroPane.selectItem(row.id);
           UpdateDialog.drawer?.open(row.id);
         },
         onActivate: (_, items) => {
           const paperId = UpdateDialog.manager.getRows()[items[0]].id;
           const win = Zotero.getMainWindow();
           if (win) {
-            win.ZoteroPane.selectItem(paperId);
+            void win.ZoteroPane.selectItem(paperId);
             win.focus();
           }
         },
@@ -122,7 +122,7 @@ export class UpdateDialog {
       // Clear old data and reopen window otherwise
       UpdateDialog.manager.filterInactive();
       if (options.openWindow ?? true) {
-        UpdateDialog.open();
+        void UpdateDialog.open();
       }
     }
   }

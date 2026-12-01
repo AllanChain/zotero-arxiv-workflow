@@ -240,7 +240,7 @@ export class UpdateManager {
 
   /** The single enqueue point: every task funnels through here. */
   private runTask(preprintItem: Zotero.Item, options: TaskOptions = {}) {
-    this.queue.add(() =>
+    void this.queue.add(() =>
       this.updateItemWithProgress(
         preprintItem,
         (status, message) =>
@@ -326,7 +326,7 @@ export class UpdateManager {
         : [];
     const journalItem = await this.createItem(paper, collections, this.fetcher);
     if (!journalItem) return reportProgress("download-error");
-    journalItem.saveTx();
+    await journalItem.saveTx();
 
     let hasErrorDownloadingPDF = false;
     if (
@@ -341,7 +341,7 @@ export class UpdateManager {
       );
       if (attachment) {
         attachment.setField("title", paper.title);
-        attachment.saveTx();
+        await attachment.saveTx();
       } else {
         hasErrorDownloadingPDF = true;
       }

@@ -30,7 +30,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   // Create ztoolkit for every window
   addon.data.ztoolkit = createZToolkit();
 
-  Preferences.registerPreferences();
+  await Preferences.registerPreferences();
 
   win.MozXULElement.insertFTLIfNeeded(`${config.addonRef}-addon.ftl`);
 

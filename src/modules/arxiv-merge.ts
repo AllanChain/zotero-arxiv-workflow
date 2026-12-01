@@ -214,7 +214,7 @@ export class arXivMerge {
       new Map([["Citation Key", crypto.randomUUID()]]),
     );
     publishedItem.setField("extra", tempExtra);
-    publishedItem.saveTx();
+    await publishedItem.saveTx();
     preprintItem.fromJSON(journalJSON);
     /* Persist the new item type before any child attachment is saved or
      * trashed. Saving or trashing a child reloads the master item's primary
@@ -246,7 +246,7 @@ export class arXivMerge {
       }
     }
     if (!hasSnapshot) {
-      Zotero.Attachments.linkFromURL({
+      await Zotero.Attachments.linkFromURL({
         url: preprintJSON.url,
         parentItemID: preprintItem.id,
         title: preprintJSON.archiveID ?? "Preprint URL",
@@ -277,11 +277,9 @@ export class arXivMerge {
         const attachment = await Zotero.Items.getAsync(attachmentID);
         if (attachment && attachment.isPDFAttachment()) {
           attachment.dateAdded = oldestPDFDate.toISOString();
-          attachment.saveTx();
+          await attachment.saveTx();
         }
       }
-    } else {
-      await Zotero.Promise.delay(0); // magic sleep
     }
     await Zotero.Items.merge(preprintItem, [publishedItem]);
     preprintItem.clearBestAttachmentState();

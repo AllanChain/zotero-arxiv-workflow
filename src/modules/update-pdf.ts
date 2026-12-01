@@ -19,7 +19,7 @@ export class UpdatePDF {
           onCommand: async () => {
             const journalItem =
               Zotero.getActiveZoteroPane()?.getSelectedItems()[0];
-            if (journalItem) UpdatePDF.update(journalItem);
+            if (journalItem) await UpdatePDF.update(journalItem);
           },
           onShowing: (ev, { setVisible }) => {
             const items = Zotero.getActiveZoteroPane()?.getSelectedItems();
