@@ -2,6 +2,7 @@ import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import { catchError } from "./error";
 import { getPref } from "../utils/prefs";
+import { safeURL } from "../utils/url";
 import { diffWords } from "diff";
 
 export class arXivMerge {
@@ -245,7 +246,11 @@ export class arXivMerge {
         break;
       }
     }
-    if (!hasSnapshot) {
+    if (
+      !hasSnapshot &&
+      typeof preprintJSON.url === "string" &&
+      safeURL(preprintJSON.url)
+    ) {
       await Zotero.Attachments.linkFromURL({
         url: preprintJSON.url,
         parentItemID: preprintItem.id,

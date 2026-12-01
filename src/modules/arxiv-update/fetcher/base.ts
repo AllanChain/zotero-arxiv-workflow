@@ -1,5 +1,6 @@
 import PQueue from "p-queue";
 import { getPref } from "../../../utils/prefs";
+import { safeHost, safeURL } from "../../../utils/url";
 
 // Limit concurrent requests per host to avoid being rate-limited.
 const hostQueues = new Map<string, PQueue>();
@@ -17,7 +18,7 @@ function hostQueue(host: string): PQueue {
 }
 
 export function authHeaders(url: string): Record<string, string> {
-  switch (new URL(url).hostname) {
+  switch (safeHost(url)) {
     case "api.semanticscholar.org": {
       const apiKey = getPref("updateSource.semanticScholar.apiKey").trim();
       return apiKey ? { "x-api-key": apiKey } : {};
@@ -38,7 +39,9 @@ export function requestBounded(
   url: string,
   options: RequestOptions = {},
 ): Promise<XMLHttpRequest> {
-  return hostQueue(new URL(url).hostname).add(
+  const host = safeHost(url);
+  if (!host) return Promise.reject(new Error(`Invalid URL: ${url}`));
+  return hostQueue(host).add(
     () =>
       Zotero.HTTP.request("GET", url, {
         timeout: 15000,
@@ -84,7 +87,7 @@ export function parseJSONResponse<T>(
   try {
     return JSON.parse(text) as T;
   } catch {
-    const host = new URL(url).host;
+    const host = safeURL(url)?.host ?? url;
     const body = text.trim();
     if (looksLikeHTML(contentType, body)) {
       const title = htmlTitle(body);

@@ -1,4 +1,5 @@
 import { getPref } from "../../utils/prefs";
+import { safeHost } from "../../utils/url";
 import type { Fetcher } from "./fetcher";
 import {
   evaluateTitlePair,
@@ -30,8 +31,12 @@ export const KNOWN_PREPRINT_SERVERS = {
 };
 
 export function isKnownPreprintURL(url: string): boolean {
-  const urlHost = new URL(url).hostname;
-  return Object.values(KNOWN_PREPRINT_SERVERS).includes(urlHost);
+  const urlHost = safeHost(url);
+  return urlHost !== undefined && isKnownPreprintHost(urlHost);
+}
+
+function isKnownPreprintHost(host: string): boolean {
+  return Object.values(KNOWN_PREPRINT_SERVERS).includes(host);
 }
 
 // Extract the arXiv version (e.g. 3 from "arXiv:1234.5678v3") embedded in a
@@ -145,15 +150,6 @@ export function isBetterCandidate(
   );
 }
 
-/** Resolve a hostname, returning undefined for a malformed URL. */
-function safeHost(url: string): string | undefined {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return undefined;
-  }
-}
-
 function pubmedDOI(info: PubMedPaper): string | undefined {
   for (const idInfo of info.articleids ?? []) {
     if (idInfo.idtype === "doi") return idInfo.value;
@@ -174,7 +170,7 @@ export class PaperFinder {
     this.preprintURL = preprintItem.getField("url");
     this.title = preprintItem.getDisplayTitle();
     if (!isKnownPreprintURL(this.preprintURL)) {
-      throw `${this.preprintURL} is not a valid preprint server URL`;
+      throw new Error(`${this.preprintURL} is not a valid preprint server URL`);
     }
   }
 

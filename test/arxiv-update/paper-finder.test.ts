@@ -72,6 +72,11 @@ describe("paper-finder", function () {
     it("rejects unknown hosts", function () {
       assert.isFalse(isKnownPreprintURL("https://example.com/paper"));
     });
+
+    it("rejects empty and malformed URLs without throwing", function () {
+      assert.isFalse(isKnownPreprintURL(""));
+      assert.isFalse(isKnownPreprintURL("not a url"));
+    });
   });
 
   describe("extractPDFVersion", function () {
@@ -119,10 +124,17 @@ describe("paper-finder", function () {
   });
 
   describe("PaperFinder constructor", function () {
-    it("throws for URLs outside known preprint servers", async function () {
-      const item = await createPreprintItem("https://example.com/paper");
+    it("throws an Error for unknown hosts and malformed URLs", async function () {
+      const unknownHost = await createPreprintItem("https://example.com/paper");
       assert.throws(
-        () => new PaperFinder(item, createFetcher().fetcher),
+        () => new PaperFinder(unknownHost, createFetcher().fetcher),
+        Error,
+        /not a valid preprint server URL/,
+      );
+      const malformed = await createPreprintItem("not a url");
+      assert.throws(
+        () => new PaperFinder(malformed, createFetcher().fetcher),
+        Error,
         /not a valid preprint server URL/,
       );
     });

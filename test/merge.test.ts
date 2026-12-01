@@ -323,4 +323,20 @@ describe("merge", function () {
       "Preprint PDF should keep its earlier dateAdded",
     );
   });
+
+  it("should skip creating a link attachment when the preprint URL is empty", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems();
+    preprintItem.setField("url", "");
+    await preprintItem.saveTx();
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.itemType, "journalArticle");
+    assert.lengthOf(
+      mergedItem.getAttachments(),
+      0,
+      "No link attachment should be created without a valid URL",
+    );
+  });
 });
