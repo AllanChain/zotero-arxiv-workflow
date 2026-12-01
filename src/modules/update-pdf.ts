@@ -44,14 +44,20 @@ export class UpdatePDF {
       progress: 0,
     });
     popupWin.show(-1);
-    const attachmentItem = await Zotero.Attachments.addAvailableFile(
-      journalItem,
-      { methods: ["doi"] }, // Only download from publisher
-    );
-    if (attachmentItem) {
-      popupWin.changeLine({ text: tr("success"), progress: 100 }).show(1000);
-    } else {
-      popupWin.changeLine({ text: tr("error"), progress: 100 }).show(1000);
+    let attachmentItem: Zotero.Item | false = false;
+    try {
+      attachmentItem = await Zotero.Attachments.addAvailableFile(
+        journalItem,
+        { methods: ["doi"] }, // Only download from publisher
+      );
+    } catch (e) {
+      ztoolkit.log("Error updating PDF:", e);
     }
+    popupWin
+      .changeLine({
+        text: tr(attachmentItem ? "success" : "error"),
+        progress: 100,
+      })
+      .show(1000);
   }
 }

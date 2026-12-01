@@ -1,5 +1,6 @@
 import { config } from "../../../package.json";
 import { getString } from "../../utils/locale";
+import { isWindowAlive } from "../../utils/window";
 import type { VirtualizedTableHelper } from "zotero-plugin-toolkit";
 import { UpdateManager } from "./manager";
 import { DetailDrawer } from "./detail-drawer";
@@ -20,13 +21,16 @@ export class UpdateDialog {
   }
 
   static async open() {
+    const mainWin = Zotero.getMainWindow();
+    if (!mainWin) return;
     const loadLock = Zotero.Promise.defer();
-    const window = Zotero.getMainWindow().openDialog(
+    const window = mainWin.openDialog(
       `chrome://${config.addonRef}/content/update-dialog.xhtml`,
       "_blank",
       "chrome,scroll,centerscreen",
       { loadLock },
-    )!;
+    );
+    if (!window) return;
     UpdateDialog.window = window;
     window.addEventListener("DOMContentLoaded", () => loadLock.resolve());
     await loadLock.promise;
@@ -61,7 +65,7 @@ export class UpdateDialog {
         getRowData: (index) => UpdateDialog.getRowData(index),
         onSelectionChange: (selection) => {
           const selectedRow = selection.selected.values().next().value;
-          if (window.closed) return;
+          if (!isWindowAlive(window)) return;
           // A cleared selection is a selection change too: close the drawer.
           if (selectedRow === undefined) {
             UpdateDialog.drawer?.close();
@@ -94,7 +98,7 @@ export class UpdateDialog {
 
     // Keep the open table and the drawer in sync with row changes.
     UpdateDialog.manager.onChange = () => {
-      if (window.closed) return;
+      if (!isWindowAlive(window)) return;
       UpdateDialog.tableHelper?.treeInstance?.invalidate();
       if (UpdateDialog.drawer?.isOpen()) UpdateDialog.drawer.render();
     };
@@ -113,12 +117,14 @@ export class UpdateDialog {
 
   static refreshOrOpen(options: { openWindow?: boolean } = {}) {
     const { window, tableHelper } = UpdateDialog;
+    const alive = isWindowAlive(window);
     ztoolkit.log(
-      `Update dialog state: window=${window !== undefined}, closed=${window?.closed}, table=${tableHelper !== undefined}`,
+      `Update dialog state: window=${window !== undefined}, alive=${alive}, table=${tableHelper !== undefined}`,
     );
-    if (window !== undefined && !window.closed && tableHelper !== undefined) {
-      // Simply update data if window is open and valid
-      tableHelper.treeInstance?.invalidate();
+    if (alive) {
+      // Refresh if the table is ready; if the window is still loading,
+      // `open()` will render the current rows once DOMContentLoaded fires.
+      tableHelper?.treeInstance?.invalidate();
     } else {
       // Clear old data and reopen window otherwise
       UpdateDialog.manager.filterInactive();

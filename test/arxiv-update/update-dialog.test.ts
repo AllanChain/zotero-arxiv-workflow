@@ -437,6 +437,25 @@ describe("update-dialog", function () {
       }
     });
 
+    it("does not reopen while the window is still loading", async function () {
+      const { manager } = testManager();
+      useManager(manager);
+      UpdateDialog.window = { closed: false } as unknown as WindowProxy;
+      UpdateDialog.tableHelper = undefined;
+
+      const originalOpen = UpdateDialog.open;
+      let opened = 0;
+      UpdateDialog.open = async () => {
+        opened++;
+      };
+      try {
+        UpdateDialog.refreshOrOpen();
+        assert.equal(opened, 0);
+      } finally {
+        UpdateDialog.open = originalOpen;
+      }
+    });
+
     it("does not open when openWindow is false", async function () {
       const { manager } = testManager();
       useManager(manager);

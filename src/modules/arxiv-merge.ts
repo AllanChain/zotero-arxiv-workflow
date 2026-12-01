@@ -82,14 +82,17 @@ export class arXivMerge {
     preprintItem: Zotero.Item,
     publishedItem: Zotero.Item,
   ): Promise<boolean> {
+    const mainWin = Zotero.getMainWindow();
+    if (!mainWin) return false;
     const loadLock = Zotero.Promise.defer();
     const answer = Zotero.Promise.defer();
-    const window = Zotero.getMainWindow().openDialog(
+    const window = mainWin.openDialog(
       `chrome://${config.addonRef}/content/merge-confirm.xhtml`,
       "_blank",
       "chrome,scroll,centerscreen",
       { loadLock, answer },
-    )!;
+    );
+    if (!window) return false;
     await loadLock.promise;
     window.document.title = getString("merge-confirm-title");
 
@@ -136,12 +139,9 @@ export class arXivMerge {
         `Unable to display published title. The display element is missing.`,
       );
     }
-    ztoolkit.log("wait");
     const result = await answer.promise;
-    ztoolkit.log("adfadsfafd", result);
     // @ts-expect-error: promise is untyped
     return result;
-    // return await answer.promise;
   }
 
   static async merge(

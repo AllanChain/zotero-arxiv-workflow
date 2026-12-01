@@ -216,6 +216,40 @@ describe("update-manager", function () {
     assert.equal(after.itemType, "preprint", "item should be left untouched");
   });
 
+  it("still merges and reports download-pdf-error if PDF download throws", async function () {
+    setPluginPref("downloadJournalPDF", true);
+    const item = await createPreprintItem();
+    const { fetcher } = createFetcher({
+      fetchText: async () => '<html data-doi="10.1000/published"></html>',
+    });
+    const { queue, manager } = createUpdateManager({ fetcher });
+
+    const origCanFind = Zotero.Attachments.canFindPDFForItem;
+    const origAddFile = Zotero.Attachments.addAvailableFile;
+    Zotero.Attachments.canFindPDFForItem = () => true;
+    Zotero.Attachments.addAvailableFile = async () => {
+      throw new Error("pdf download failed");
+    };
+    try {
+      manager.createUpdateTasks([item]);
+      await queue.onIdle();
+
+      const row = manager.getRow(item.id);
+      assert.equal(row?.status, "updated");
+      assert.equal(
+        row?.message,
+        getString("update-message", "download-pdf-error"),
+      );
+
+      const merged = await getItem(item.id);
+      assert.equal(merged.itemType, "journalArticle");
+      assert.equal(merged.getField("DOI"), "10.1000/published");
+    } finally {
+      Zotero.Attachments.canFindPDFForItem = origCanFind;
+      Zotero.Attachments.addAvailableFile = origAddFile;
+    }
+  });
+
   it("imports the newer arXiv PDF when no DOI-based source matches", async function () {
     setPluginPref("downloadJournalPDF", false);
     const item = await createPreprintItem();

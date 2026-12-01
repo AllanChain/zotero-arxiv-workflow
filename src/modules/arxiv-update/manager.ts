@@ -338,15 +338,20 @@ export class UpdateManager {
       Zotero.Attachments.canFindPDFForItem(journalItem)
     ) {
       reportProgress("downloading-pdf");
-      const attachment = await Zotero.Attachments.addAvailableFile(
-        journalItem,
-        // Only download from publisher
-        { methods: ["doi"] },
-      );
-      if (attachment) {
-        attachment.setField("title", paper.title);
-        await attachment.saveTx();
-      } else {
+      try {
+        const attachment = await Zotero.Attachments.addAvailableFile(
+          journalItem,
+          // Only download from publisher
+          { methods: ["doi"] },
+        );
+        if (attachment) {
+          attachment.setField("title", paper.title);
+          await attachment.saveTx();
+        } else {
+          hasErrorDownloadingPDF = true;
+        }
+      } catch (e) {
+        ztoolkit.log("Error downloading journal PDF:", e);
         hasErrorDownloadingPDF = true;
       }
     }

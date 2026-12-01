@@ -5,6 +5,8 @@ export { isWindowAlive };
  * Useful to prevent opening duplicate windows.
  * @param win
  */
-function isWindowAlive(win?: Window) {
-  return win && !Components.utils.isDeadWrapper(win) && !win.closed;
+function isWindowAlive(
+  win?: Window | WindowProxy,
+): win is Window | WindowProxy {
+  return Boolean(win && !Components.utils.isDeadWrapper(win) && !win.closed);
 }
