@@ -19,4 +19,18 @@ describe("startup", function () {
     assert.isDefined(plugin.api.preferPDF);
     assert.isDefined(plugin.api.updatePDF);
   });
+
+  it("should not recreate global ztoolkit or pref observer on additional main window load", async function () {
+    const plugin = getPlugin();
+    const initialToolkit = plugin.data.ztoolkit;
+    const initialObserver = plugin.data.arXivUpdate.manager.unregisterObserver;
+
+    await plugin.hooks.onMainWindowLoad(Zotero.getMainWindow());
+
+    assert.strictEqual(plugin.data.ztoolkit, initialToolkit);
+    assert.strictEqual(
+      plugin.data.arXivUpdate.manager.unregisterObserver,
+      initialObserver,
+    );
+  });
 });

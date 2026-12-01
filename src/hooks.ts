@@ -1,12 +1,13 @@
 import { config } from "../package.json";
 import { arXivMerge } from "./modules/arxiv-merge";
 import { arXivUpdate } from "./modules/arxiv-update";
+import { UpdateDialog } from "./modules/arxiv-update/update-dialog";
 import { PreferPDF } from "./modules/prefer-pdf";
 import { Preferences } from "./modules/preferences";
 import { initLocale } from "./utils/locale";
-import { createZToolkit } from "./utils/ztoolkit";
 import { UpdatePDF } from "./modules/update-pdf";
 import { getPref, registerPrefObserver } from "./utils/prefs";
+import { isWindowAlive } from "./utils/window";
 
 async function onStartup() {
   await Promise.all([
@@ -17,22 +18,7 @@ async function onStartup() {
 
   initLocale();
 
-  await Promise.all(
-    Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
-  );
-
-  // Mark initialized as true to confirm plugin loading status
-  // outside of the plugin (e.g. scaffold testing process)
-  addon.data.initialized = true;
-}
-
-async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
-  // Create ztoolkit for every window
-  addon.data.ztoolkit = createZToolkit();
-
   await Preferences.registerPreferences();
-
-  win.MozXULElement.insertFTLIfNeeded(`${config.addonRef}-addon.ftl`);
 
   if (getPref("features.arXivMerge")) arXivMerge.registerRightClickMenuItem();
   if (getPref("features.preferPDF")) PreferPDF.registerRightClickMenuItem();
@@ -46,13 +32,26 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
       },
     );
   }
+
+  await Promise.all(
+    Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
+  );
+
+  // Mark initialized as true to confirm plugin loading status
+  // outside of the plugin (e.g. scaffold testing process)
+  addon.data.initialized = true;
 }
 
-async function onMainWindowUnload(win: Window): Promise<void> {
-  ztoolkit.unregisterAll();
+async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
+  win.MozXULElement.insertFTLIfNeeded(`${config.addonRef}-addon.ftl`);
 }
+
+async function onMainWindowUnload(_win: Window): Promise<void> {}
 
 function onShutdown(): void {
+  if (isWindowAlive(UpdateDialog.window)) {
+    UpdateDialog.window.close();
+  }
   ztoolkit.unregisterAll();
   // Remove addon object
   addon.data.alive = false;
