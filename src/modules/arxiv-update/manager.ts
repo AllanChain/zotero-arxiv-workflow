@@ -16,9 +16,14 @@ import { simplifyUpdateStatus, sortByStatusPriority } from "./status";
 
 type ReportProgress = (status: UpdateStatus, msg?: string) => void;
 
+export interface ImportTarget {
+  libraryID: number;
+  collections: number[];
+}
+
 async function createItemByZotero(
   paper: PaperIdentifier,
-  collections: number[],
+  target: ImportTarget,
   fetcher: Fetcher,
 ): Promise<Zotero.Item | false> {
   let translate;
@@ -42,14 +47,12 @@ async function createItemByZotero(
     translate.setDocument(doc);
     const translators = await translate.getTranslators();
     translate.setTranslator(translators);
+  } else {
+    return false;
   }
-  const pane = Zotero.getActiveZoteroPane()!;
-  const libraryID = pane.getSelectedLibraryIDs
-    ? pane.getSelectedLibraryIDs()[0]
-    : pane.getSelectedLibraryID();
   const items = await translate.translate({
-    libraryID,
-    collections,
+    libraryID: target.libraryID,
+    collections: target.collections,
     saveAttachments: false, // we will do it later
   });
   if (items.length === 0) return false;
@@ -70,7 +73,7 @@ export interface UpdateManagerOptions {
    */
   createItem?: (
     paper: PaperIdentifier,
-    collections: number[],
+    target: ImportTarget,
     fetcher: Fetcher,
   ) => Promise<Zotero.Item | false>;
 }
@@ -141,7 +144,7 @@ export class UpdateManager {
   createUpdateTasks(preprintItems: Zotero.Item[]) {
     for (const preprintItem of preprintItems) {
       if (
-        this.tableData.findIndex((data) => data.id === preprintItem.id) == -1
+        this.tableData.findIndex((data) => data.id === preprintItem.id) === -1
       ) {
         this.tableData.push({
           id: preprintItem.id,
@@ -318,13 +321,14 @@ export class UpdateManager {
     reportProgress: ReportProgress,
   ) {
     reportProgress("downloading-metadata");
-    const pane = Zotero.getActiveZoteroPane();
-    const collections = pane?.getSelectedCollections
-      ? pane.getSelectedCollections(true)
-      : pane?.getSelectedCollection
-        ? [pane.getSelectedCollection(true)]
-        : [];
-    const journalItem = await this.createItem(paper, collections, this.fetcher);
+    const journalItem = await this.createItem(
+      paper,
+      {
+        libraryID: preprintItem.libraryID,
+        collections: preprintItem.getCollections(),
+      },
+      this.fetcher,
+    );
     if (!journalItem) return reportProgress("download-error");
     await journalItem.saveTx();
 

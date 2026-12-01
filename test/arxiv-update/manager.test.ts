@@ -1,7 +1,10 @@
 import { assert } from "chai";
 import PQueue from "p-queue";
 import type Addon from "@/addon";
-import { UpdateManager } from "@/modules/arxiv-update/manager";
+import {
+  type ImportTarget,
+  UpdateManager,
+} from "@/modules/arxiv-update/manager";
 import { UpdateDialog } from "@/modules/arxiv-update/update-dialog";
 import type { PaperIdentifier } from "@/types";
 import { getString } from "@/utils/locale";
@@ -98,6 +101,40 @@ describe("update-manager", function () {
     assert.equal(merged.itemType, "journalArticle");
     assert.equal(merged.getField("DOI"), "10.1000/published");
     assert.equal(merged.getDisplayTitle(), "Published title");
+  });
+
+  it("imports into the preprint item's library and collections", async function () {
+    setPluginPref("downloadJournalPDF", false);
+    const collection = new Zotero.Collection();
+    collection.name = "Preprint Collection";
+    await collection.saveTx();
+    try {
+      const item = await createPreprintItem();
+      item.setCollections([collection.id]);
+      await item.saveTx();
+
+      const { fetcher } = createFetcher({
+        fetchText: async () => '<html data-doi="10.1000/published"></html>',
+      });
+      let seenTarget: ImportTarget | undefined;
+      const { queue, manager } = createUpdateManager({
+        fetcher,
+        createItem: async (paper, target) => {
+          seenTarget = target;
+          return createJournalItem(paper);
+        },
+      });
+
+      manager.createUpdateTasks([item]);
+      await queue.onIdle();
+
+      assert.deepEqual(seenTarget, {
+        libraryID: item.libraryID,
+        collections: [collection.id],
+      });
+    } finally {
+      await collection.eraseTx();
+    }
   });
 
   it("reports up-to-date when no source locates a published version", async function () {
