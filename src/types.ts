@@ -1,4 +1,25 @@
-export type CandidateSource = "DBLP" | "PubMed" | "Crossref";
+/** Every source the update pipeline can query. */
+export const SOURCE_KEYS = [
+  "relatedDOI",
+  "semanticScholar",
+  "dblp",
+  "pubMed",
+  "crossref",
+  "arXivPDF",
+] as const;
+export type SourceKey = (typeof SOURCE_KEYS)[number];
+
+/**
+ * The sources that can surface a tentative candidate for review, mapped to
+ * their `source-name` locale key. Narrower than `SourceKey`: the other
+ * pipeline stages either resolve a definitive identifier or nothing.
+ */
+export const CANDIDATE_SOURCE_KEYS = {
+  DBLP: "dblp",
+  PubMed: "pubMed",
+  Crossref: "crossref",
+} as const satisfies Record<string, SourceKey>;
+export type CandidateSource = keyof typeof CANDIDATE_SOURCE_KEYS;
 
 export type CandidateInfo = {
   source: CandidateSource;
@@ -10,18 +31,21 @@ export type CandidateInfo = {
   url?: string;
 };
 
+/** Importable identifier: every resolved paper has either a DOI or a URL. */
+export type PaperTarget =
+  { doi: string; url?: never } | { doi?: never; url: string };
+
 // A definitive match: no `candidate`, imported directly.
 // A fuzzy match: `tentative: true` and `candidate` always travel together.
 // The discriminated `tentative` field lets consumers exhaustively handle
 // both kinds (see `isTentativePaperIdentifier`).
-export type PaperIdentifier = {
-  doi?: string;
-  url?: string;
+export type PaperIdentifier = PaperTarget & {
   title: string;
 } & ({ tentative?: false } | { tentative: true; candidate: CandidateInfo });
 
 /** A `PaperIdentifier` that is known to be a fuzzy (tentative) match. */
-export type TentativePaperIdentifier = PaperIdentifier & {
+export type TentativePaperIdentifier = PaperTarget & {
+  title: string;
   tentative: true;
   candidate: CandidateInfo;
 };
@@ -57,17 +81,6 @@ export type UpdateStatus =
   | "updated"
   | "download-error"
   | "general-error";
-
-/** Every source the update pipeline can query. */
-export const SOURCE_KEYS = [
-  "relatedDOI",
-  "semanticScholar",
-  "dblp",
-  "pubMed",
-  "crossref",
-  "arXivPDF",
-] as const;
-export type SourceKey = (typeof SOURCE_KEYS)[number];
 
 export const SOURCE_OUTCOMES = ["running", "empty", "found", "failed"] as const;
 export type SourceOutcome = (typeof SOURCE_OUTCOMES)[number];

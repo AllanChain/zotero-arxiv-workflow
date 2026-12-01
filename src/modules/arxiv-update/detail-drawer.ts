@@ -2,10 +2,9 @@ import { config } from "../../../package.json";
 import { diffWords } from "diff";
 import { getString } from "../../utils/locale";
 import {
-  CandidateSource,
+  CANDIDATE_SOURCE_KEYS,
   SOURCE_KEYS,
   SourceProgress,
-  SourceKey,
   TentativePaperIdentifier,
   UpdateTableData,
 } from "../../types";
@@ -58,17 +57,10 @@ export function drawerView(
   };
 }
 
-/** Map a candidate's source to the shared `source-name` locale key. */
-const CANDIDATE_SOURCE_KEY: Record<CandidateSource, SourceKey> = {
-  DBLP: "dblp",
-  PubMed: "pubMed",
-  Crossref: "crossref",
-};
-
 function candidateMeta(candidate: TentativePaperIdentifier): string {
   const info = candidate.candidate;
   return [
-    getString("source-name", CANDIDATE_SOURCE_KEY[info.source]),
+    getString("source-name", CANDIDATE_SOURCE_KEYS[info.source]),
     info.publication,
     info.year,
   ]

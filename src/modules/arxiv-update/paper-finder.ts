@@ -8,8 +8,10 @@ import {
   yearGatePasses,
 } from "../../utils/title-match";
 import {
+  CandidateSource,
   FinderIterator,
   PaperIdentifier,
+  PaperTarget,
   SourceCheck,
   SourceKey,
   TentativePaperIdentifier,
@@ -157,10 +159,33 @@ function pubmedDOI(info: PubMedPaper): string | undefined {
   return undefined;
 }
 
+/** How an import target will be resolved: its DOI, or its page URL. */
+function importLabel(target: PaperTarget): string {
+  return target.doi !== undefined ? `DOI ${target.doi}` : target.url;
+}
+
+interface CandidateRecord {
+  source: CandidateSource;
+  /** Record identifier for diagnostic logs (e.g. DBLP key, PMID, DOI). */
+  label: string;
+  title: string;
+  importId: PaperTarget;
+  firstAuthor?: string;
+  year?: string | number;
+  publication?: string;
+  /** Human-review link; may differ from the import URL. */
+  reviewUrl?: string;
+}
+
 export class PaperFinder {
   preprintURL: string;
   title: string;
   item: Zotero.Item;
+  // Snapshots of the preprint, read once at construction: a finder lives for
+  // one update task and must judge every source against the same fields.
+  private readonly preprintHost: string;
+  private readonly firstAuthor: string | undefined;
+  private readonly preprintYear: string;
 
   constructor(
     preprintItem: Zotero.Item,
@@ -169,9 +194,13 @@ export class PaperFinder {
     this.item = preprintItem;
     this.preprintURL = preprintItem.getField("url");
     this.title = preprintItem.getDisplayTitle();
-    if (!isKnownPreprintURL(this.preprintURL)) {
+    const host = safeHost(this.preprintURL);
+    if (!host || !isKnownPreprintHost(host)) {
       throw new Error(`${this.preprintURL} is not a valid preprint server URL`);
     }
+    this.preprintHost = host;
+    this.firstAuthor = preprintItem.getCreators()[0]?.lastName;
+    this.preprintYear = preprintItem.getField("year");
   }
 
   async *find(report?: SourceReporter): FinderIterator {
@@ -274,7 +303,7 @@ export class PaperFinder {
   }
 
   async relatedDOI(): Promise<PaperIdentifier[]> {
-    const urlHost = new URL(this.preprintURL).hostname;
+    const urlHost = this.preprintHost;
     if (urlHost === KNOWN_PREPRINT_SERVERS.arxiv) {
       const htmlContent = await this.fetch.fetchText(this.preprintURL);
       const doiMatch = htmlContent.match(/data-doi="(?<doi>.*?)"/);
@@ -294,7 +323,7 @@ export class PaperFinder {
       const json = await this.fetch.fetchJSON(apiURL);
       const doi = json.collection?.[0]?.published as string | undefined;
       return doi ? [{ doi, title: "Published PDF" }] : [];
-    } else if (urlHost == KNOWN_PREPRINT_SERVERS.chemrxiv) {
+    } else if (urlHost === KNOWN_PREPRINT_SERVERS.chemrxiv) {
       const arxivID = this.preprintURL.match(/\/(?<arxivID>[\da-f]+)$/)?.groups
         ?.arxivID;
       if (!arxivID) return [];
@@ -309,8 +338,7 @@ export class PaperFinder {
 
   async semanticScholar(): Promise<PaperIdentifier[]> {
     // Currently, only searching arXiv paper on semanticScholar is supported
-    const urlHost = new URL(this.preprintURL).hostname;
-    if (urlHost !== KNOWN_PREPRINT_SERVERS.arxiv) return [];
+    if (this.preprintHost !== KNOWN_PREPRINT_SERVERS.arxiv) return [];
     const idMatch = this.preprintURL.match(/\/(?<arxiv>[^/]+)$/);
     if (idMatch?.groups?.arxiv === undefined) {
       return [];
@@ -326,17 +354,65 @@ export class PaperFinder {
       : [{ doi, title: "Published PDF" }];
   }
 
+  /**
+   * Shared candidate classification for title-search sources (DBLP, PubMed,
+   * Crossref): exact title matches are definitive, while fuzzy title matches
+   * must pass the first-author and year gates before surfacing as tentative.
+   */
+  private evaluateCandidate(
+    record: CandidateRecord,
+    match = evaluateTitlePair(this.title, record.title),
+  ): PaperIdentifier | undefined {
+    if (match.kind === "reject") return undefined;
+    if (match.kind === "exact") {
+      const context = [record.publication, record.year]
+        .filter(Boolean)
+        .join(" ");
+      ztoolkit.log(
+        `${record.source} matched ${record.label}${
+          context ? ` (${context})` : ""
+        } via ${importLabel(record.importId)}`,
+      );
+      return { ...record.importId, title: "Published PDF" };
+    }
+    const gateReason = fuzzyGateReason(
+      this.firstAuthor,
+      this.preprintYear,
+      record.firstAuthor,
+      record.year,
+    );
+    if (gateReason) {
+      ztoolkit.log(
+        `${record.source}: fuzzy candidate ${record.label} rejected (${gateReason})`,
+      );
+      return undefined;
+    }
+    return {
+      ...record.importId,
+      title: "Published PDF",
+      tentative: true,
+      candidate: {
+        source: record.source,
+        candidateTitle: record.title,
+        publication: record.publication,
+        year: record.year === undefined ? undefined : String(record.year),
+        score: match.score,
+        url: record.reviewUrl,
+      },
+    };
+  }
+
   async dblp(): Promise<PaperIdentifier[]> {
     // Well, CS guys won't use preprint servers other than arXiv
-    const urlHost = new URL(this.preprintURL).hostname;
-    if (urlHost !== KNOWN_PREPRINT_SERVERS.arxiv) return [];
+    if (this.preprintHost !== KNOWN_PREPRINT_SERVERS.arxiv) return [];
     const dblpAPI = "https://dblp.org/search/publ/api";
     // DBLP sends at most 100 hits per query, ordered by year descending.
     // A title-only query for a popular paper can match hundreds of records
     // and even homonymous titles by other authors, so narrow the search with
     // the first author whenever the item has one.
-    const firstAuthor = this.item.getCreators()[0]?.lastName;
-    const query = firstAuthor ? `${this.title} ${firstAuthor}` : this.title;
+    const query = this.firstAuthor
+      ? `${this.title} ${this.firstAuthor}`
+      : this.title;
     ztoolkit.log(`DBLP query: ${query}`);
     const dblpURL = `${dblpAPI}?q=${encodeURIComponent(query)}&format=json&h=100`;
     const json = await this.fetch.fetchJSON<{
@@ -357,9 +433,7 @@ export class PaperFinder {
    * not. Shared by the exact and fuzzy paths; undefined when the record has
    * nothing importable.
    */
-  private resolveDBLPImport(
-    info: DBLPHitInfo,
-  ): { doi: string } | { url: string } | undefined {
+  private resolveDBLPImport(info: DBLPHitInfo): PaperTarget | undefined {
     const { doi } = info;
     if (doi && !String(doi).toLowerCase().includes("arxiv")) {
       return { doi };
@@ -385,10 +459,8 @@ export class PaperFinder {
   private toDBLPCandidate(
     info: DBLPHitInfo | undefined,
   ): PaperIdentifier | undefined {
-    if (!info) return undefined;
-    const title = info.title;
-    if (typeof title !== "string") return undefined;
-    const match = evaluateTitlePair(this.title, title);
+    if (!info || typeof info.title !== "string") return undefined;
+    const match = evaluateTitlePair(this.title, info.title);
     if (match.kind === "reject") return undefined;
     // Ignore this DBLP entry if it belongs to CoRR. See also #14
     if (info.venue === "CoRR") {
@@ -397,57 +469,30 @@ export class PaperFinder {
     }
     const importId = this.resolveDBLPImport(info);
     if (!importId) return undefined;
-    if (match.kind === "exact") {
-      // Exact matches keep the previous behavior: accept immediately.
-      // Prefer the DOI when DBLP has one: importing by identifier is more
-      // robust than scraping an arbitrary publisher page.
-      if ("doi" in importId) {
-        ztoolkit.log(`DBLP matched ${info.key} via DOI ${importId.doi}`);
-      } else {
-        ztoolkit.log(
-          `DBLP matched ${info.key} (${info.venue} ${info.year}): ${importId.url}`,
-        );
-      }
-      return { ...importId, title: "Published PDF" };
-    }
-    // Fuzzy matches must additionally match the first author and satisfy
-    // the year gate (the published version cannot predate the preprint).
     const dblpAuthors = info.authors?.author;
-    const firstAuthorName = Array.isArray(dblpAuthors)
+    const firstAuthor = Array.isArray(dblpAuthors)
       ? dblpAuthors[0]?.text
       : dblpAuthors?.text;
-    const gateReason = fuzzyGateReason(
-      this.item.getCreators()[0]?.lastName,
-      this.item.getField("year"),
-      firstAuthorName,
-      info.year,
-    );
-    if (gateReason) {
-      ztoolkit.log(
-        `DBLP: fuzzy candidate ${info.key} rejected (${gateReason})`,
-      );
-      return undefined;
-    }
-    return {
-      ...importId,
-      title: "Published PDF",
-      tentative: true,
-      candidate: {
+    return this.evaluateCandidate(
+      {
         source: "DBLP",
-        candidateTitle: title,
-        publication: info.venue,
+        label: info.key ?? "(unknown)",
+        title: info.title,
+        importId,
+        firstAuthor,
         year: info.year,
-        score: match.score,
+        publication: info.venue,
         // Human-review link: the publisher page or the DBLP record page,
         // falling back to the DOI resolver when the record has no page.
-        // This is independent of the import URL above, which may have been
-        // rewritten to the DBLP BibTeX view for OpenReview imports.
-        url:
+        // Independent of the import URL, which may be rewritten to DBLP's
+        // BibTeX view for OpenReview imports.
+        reviewUrl:
           info.ee ||
           info.url ||
-          ("doi" in importId ? `https://doi.org/${importId.doi}` : undefined),
+          (importId.doi ? `https://doi.org/${importId.doi}` : undefined),
       },
-    };
+      match,
+    );
   }
 
   async pubMed(): Promise<PaperIdentifier[]> {
@@ -480,48 +525,21 @@ export class PaperFinder {
     info: PubMedPaper | undefined,
     paperId: string,
   ): PaperIdentifier | undefined {
-    if (!info) return undefined;
-    const title = info.title;
-    if (typeof title !== "string") return undefined;
-    const match = evaluateTitlePair(this.title, title);
-    if (match.kind === "reject") return undefined;
+    if (!info || typeof info.title !== "string") return undefined;
     const doi = pubmedDOI(info);
-    if (match.kind === "exact") {
-      if (doi) {
-        ztoolkit.log(`PubMed matched ${paperId} via DOI ${doi}`);
-        return { doi, title: "Published PDF" };
-      }
-      // Exact match without a DOI is not importable; keep looking.
-      return undefined;
-    }
-    const gateReason = fuzzyGateReason(
-      this.item.getCreators()[0]?.lastName,
-      this.item.getField("year"),
-      info.authors?.[0]?.name,
-      info.pubdate,
-    );
-    if (gateReason) {
-      ztoolkit.log(
-        `PubMed: fuzzy candidate ${paperId} rejected (${gateReason})`,
-      );
-      return undefined;
-    }
     if (!doi) return undefined;
-    return {
-      doi,
-      title: "Published PDF",
-      tentative: true,
-      candidate: {
-        source: "PubMed",
-        candidateTitle: title,
-        publication: info.fulljournalname,
-        year: info.pubdate,
-        score: match.score,
-        // PubMed's abstract page is free to view and lets the user verify
-        // the title, authors, and journal before confirming the match.
-        url: `https://pubmed.ncbi.nlm.nih.gov/${paperId}/`,
-      },
-    };
+    return this.evaluateCandidate({
+      source: "PubMed",
+      label: paperId,
+      title: info.title,
+      importId: { doi },
+      firstAuthor: info.authors?.[0]?.name,
+      year: info.pubdate,
+      publication: info.fulljournalname,
+      // PubMed's abstract page is free to view and lets the user verify
+      // the title, authors, and journal before confirming the match.
+      reviewUrl: `https://pubmed.ncbi.nlm.nih.gov/${paperId}/`,
+    });
   }
 
   async crossref(): Promise<PaperIdentifier[]> {
@@ -540,10 +558,9 @@ export class PaperFinder {
     if (email) params.set("mailto", email);
     // A title-only query can rank homonymous works by other authors above
     // the target, so narrow with the first author whenever available.
-    const firstAuthor = this.item.getCreators()[0]?.lastName;
-    if (firstAuthor) params.set("query.author", firstAuthor);
+    if (this.firstAuthor) params.set("query.author", this.firstAuthor);
     ztoolkit.log(
-      `Crossref query: ${firstAuthor ? `${this.title} ${firstAuthor}` : this.title}`,
+      `Crossref query: ${this.firstAuthor ? `${this.title} ${this.firstAuthor}` : this.title}`,
     );
     const url = `https://api.crossref.org/works?${params}`;
     const json = await this.fetch.fetchJSON<{
@@ -558,51 +575,24 @@ export class PaperFinder {
   /** One candidate per Crossref work: definitive on an exact title, tentative on a fuzzy one. */
   private toCrossrefCandidate(work: CrossrefWork): PaperIdentifier | undefined {
     const title = work.title?.[0];
-    if (typeof title !== "string") return undefined;
-    const match = evaluateTitlePair(this.title, title);
-    if (match.kind === "reject") return undefined;
     const doi = work.DOI;
-    if (match.kind === "exact") {
-      if (doi) {
-        ztoolkit.log(`Crossref matched ${doi}`);
-        return { doi, title: "Published PDF" };
-      }
-      // Exact match without a DOI is not importable; keep looking.
-      return undefined;
-    }
-    const year = work.issued?.["date-parts"]?.[0]?.[0];
-    const firstAuthorFamily = work.author?.[0]?.family;
-    const gateReason = fuzzyGateReason(
-      this.item.getCreators()[0]?.lastName,
-      this.item.getField("year"),
-      firstAuthorFamily,
-      year,
-    );
-    if (gateReason) {
-      ztoolkit.log(`Crossref: fuzzy candidate ${doi} rejected (${gateReason})`);
-      return undefined;
-    }
-    if (!doi) return undefined;
-    return {
-      doi,
-      title: "Published PDF",
-      tentative: true,
-      candidate: {
-        source: "Crossref",
-        candidateTitle: title,
-        publication: work["container-title"]?.[0],
-        year: year === undefined ? undefined : String(year),
-        score: match.score,
-        // The DOI resolver page lets the user verify the title, authors,
-        // and journal before confirming the match.
-        url: `https://doi.org/${doi}`,
-      },
-    };
+    if (typeof title !== "string" || !doi) return undefined;
+    return this.evaluateCandidate({
+      source: "Crossref",
+      label: doi,
+      title,
+      importId: { doi },
+      firstAuthor: work.author?.[0]?.family,
+      year: work.issued?.["date-parts"]?.[0]?.[0],
+      publication: work["container-title"]?.[0],
+      // The DOI resolver page lets the user verify the title, authors,
+      // and journal before confirming the match.
+      reviewUrl: `https://doi.org/${doi}`,
+    });
   }
 
   async arXivPDF(): Promise<PaperIdentifier | undefined> {
-    const urlHost = new URL(this.preprintURL).hostname;
-    if (urlHost !== KNOWN_PREPRINT_SERVERS.arxiv) return undefined;
+    if (this.preprintHost !== KNOWN_PREPRINT_SERVERS.arxiv) return undefined;
     // Having a local PDF does not mean we can extract version from it.
     // We skip updating if we fail to extract version, but we will try to
     // download a version if there is no local PDF.
@@ -616,7 +606,7 @@ export class PaperFinder {
     const { hasPDF, version: localVersion } = localarXivVersion(pdfTexts);
     ztoolkit.log(`Current arXiv version: ${localVersion}`);
     if (hasPDF && localVersion === 0) return undefined;
-    const htmlContent = await this.fetch.fetchText(this.item.getField("url"));
+    const htmlContent = await this.fetch.fetchText(this.preprintURL);
     const onlineVersion = extractOnlineVersion(htmlContent);
     if (onlineVersion === undefined) return undefined;
     if (hasPDF && onlineVersion <= localVersion) return undefined;
