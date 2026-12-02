@@ -33,6 +33,14 @@ describe("merge", function () {
     options: {
       preprintExtra?: string;
       publishedExtra?: string;
+      preprintFields?: Record<string, string>;
+      publishedFields?: Record<string, string>;
+      publishedType?:
+        | "journalArticle"
+        | "conferencePaper"
+        | "thesis"
+        | "book"
+        | "bookSection";
     } = {},
   ) {
     const preprintItem = new Zotero.Item("preprint");
@@ -43,14 +51,24 @@ describe("merge", function () {
     if (options.preprintExtra !== undefined) {
       preprintItem.setField("extra", options.preprintExtra);
     }
+    for (const [field, value] of Object.entries(options.preprintFields ?? {})) {
+      preprintItem.setField(field, value);
+    }
     await preprintItem.saveTx();
 
-    const publishedItem = new Zotero.Item("journalArticle");
+    const publishedItem = new Zotero.Item(
+      options.publishedType ?? "journalArticle",
+    );
     publishedItem.setField("title", "Published title");
     publishedItem.setField("url", "https://example.com/published");
     publishedItem.setField("DOI", "10.1000/published");
     if (options.publishedExtra !== undefined) {
       publishedItem.setField("extra", options.publishedExtra);
+    }
+    for (const [field, value] of Object.entries(
+      options.publishedFields ?? {},
+    )) {
+      publishedItem.setField(field, value);
     }
     await publishedItem.saveTx();
 
@@ -317,6 +335,7 @@ describe("merge", function () {
       .filter((att) => att && !att.isPDFAttachment());
     assert.lengthOf(links, 1, "Preprint link attachment should be created");
     assert.equal(links[0].getField("url"), "https://arxiv.org/abs/1234.5678");
+    assert.equal(links[0].getField("title"), "arXiv:1234.5678");
   });
 
   it("should complete cleanly and keep preprint PDF earliest when mergePreferJournalPDF is disabled", async function () {
@@ -351,5 +370,139 @@ describe("merge", function () {
       0,
       "No link attachment should be created without a valid URL",
     );
+  });
+
+  it("should keep the published URL when merge.arXivURL is enabled but preprint URL is empty", async function () {
+    setPluginPref("merge.arXivURL", true);
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintFields: { url: "" },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(
+      mergedItem.getField("url"),
+      "https://example.com/published",
+      "Published URL should be kept when preprint URL is empty",
+    );
+  });
+
+  it("should clear preprint bibliographic fields when published omits them", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintFields: {
+        repository: "arXiv",
+        abstractNote: "Preprint abstract",
+        citationKey: "preprint_2024",
+      },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("publisher"), "");
+    assert.equal(mergedItem.getField("abstractNote"), "");
+    assert.equal(mergedItem.getField("citationKey"), "");
+  });
+
+  it("should keep published native publisher over preprint repository", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintFields: { repository: "arXiv" },
+      publishedFields: { publisher: "IOP Publishing" },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("publisher"), "IOP Publishing");
+  });
+
+  it("should migrate published Extra publisher even when preprint has repository", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintFields: { repository: "arXiv" },
+      publishedExtra: "Publisher: Nature Publishing Group",
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("publisher"), "Nature Publishing Group");
+    assert.equal(mergedItem.getField("extra"), "");
+  });
+
+  it("should clear repository and genre when merging into a thesis", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems({
+      publishedType: "thesis",
+      preprintFields: {
+        repository: "arXiv",
+        genre: "Preprint",
+      },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.itemType, "thesis");
+    assert.equal(mergedItem.getField("university"), "");
+    assert.equal(mergedItem.getField("thesisType"), "");
+  });
+
+  it("should drop bibliographic Extra fields from preprint while keeping non-bibliographic lines", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintExtra:
+        "Publisher: arXiv\nversion: 2\nCitation Key: preprint_key\narXiv:1234.5678 [physics.plasm-ph]\nCitations: 53\nKept note",
+      publishedExtra: "Published note",
+      publishedFields: { citationKey: "published_2025" },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("publisher"), "");
+    assert.equal(mergedItem.getField("citationKey"), "published_2025");
+    assert.equal(
+      mergedItem.getField("extra"),
+      "Published note\nCitations: 53\nKept note",
+    );
+  });
+
+  it("should preserve citationKey and abstractNote when listed in merge.reservedKeys", async function () {
+    setPluginPref(
+      "merge.reservedKeys",
+      "collections,dateAdded,dateModified,key,tags,relations,citationKey,abstractNote",
+    );
+    const { preprintItem, publishedItem } = await createMergeItems({
+      preprintFields: {
+        citationKey: "preprint_2024",
+        abstractNote: "Preprint abstract",
+      },
+      publishedFields: {
+        citationKey: "published_2025",
+        abstractNote: "Published abstract",
+      },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("citationKey"), "preprint_2024");
+    assert.equal(mergedItem.getField("abstractNote"), "Preprint abstract");
+  });
+
+  it("should randomize the trashed published citationKey without affecting the merged item", async function () {
+    const { preprintItem, publishedItem } = await createMergeItems({
+      publishedFields: { citationKey: "published_2025" },
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.equal(mergedItem.getField("citationKey"), "published_2025");
+
+    const trashedPublished = await Zotero.Items.getAsync(publishedItem.id);
+    assert.isTrue(trashedPublished.deleted);
+    assert.isNotEmpty(trashedPublished.getField("citationKey"));
+    assert.notEqual(trashedPublished.getField("citationKey"), "published_2025");
+    assert.equal(trashedPublished.getField("extra"), "");
   });
 });

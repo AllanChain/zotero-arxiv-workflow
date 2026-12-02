@@ -94,5 +94,7 @@ describe("merge", function () {
     );
     assert.isEmpty(mergedItem.getField("shortTitle"));
     assert.notInclude(mergedItem.getField("DOI").toLowerCase(), "arxiv");
+    assert.equal(mergedItem.getField("publisher"), "Nature Publishing Group");
+    assert.isEmpty(mergedItem.getField("citationKey"));
   });
 });

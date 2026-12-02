@@ -157,7 +157,6 @@ export class arXivMerge {
     ) {
       return;
     }
-    preprintItem.setType(publishedItem.itemTypeID);
     const journalJSON = publishedItem.toJSON();
     const preprintJSON = preprintItem.toJSON();
 
@@ -176,26 +175,34 @@ export class arXivMerge {
       }
     });
     // Use URL from journal by default, but can be configured to use arXiv URL
-    if (getPref("merge.arXivURL")) journalJSON.url = preprintJSON.url;
-    // `extra` field need more care. If the user reserves the whole `extra`
-    // field, it is already copied verbatim above and merging the preprint
-    // extra into it again would duplicate its free-text lines.
+    if (getPref("merge.arXivURL") && preprintJSON.url) {
+      journalJSON.url = preprintJSON.url;
+    }
+    // `extra` field needs more care. If the user reserves the whole `extra`
+    // field, it is already copied verbatim above. Otherwise, drop structured
+    // bibliographic/CSL fields from the preprint's Extra (e.g. `Publisher: arXiv`,
+    // `version: 2`, `DOI`, `Citation Key`) so they cannot overwrite published
+    // metadata or migrate back into native fields, and carry over only
+    // non-bibliographic lines (minus `arXiv:` unless `merge.arXivExtra` is on).
     if (!reservedKeys.includes("extra")) {
-      const preprintExtra = Zotero.Utilities.Internal.extractExtraFields(
-        (preprintJSON.extra ?? "") as string,
-      );
-      journalJSON.extra = Zotero.Utilities.Internal.combineExtraFields(
-        (journalJSON.extra ?? "") as string,
-        preprintExtra.fields,
-      );
-      let notes = preprintExtra.extra;
-      // We generally want to keep extra information, but remove arXiv info
-      if (!getPref("merge.arXivExtra"))
+      let notes =
+        typeof preprintJSON.extra === "string" && preprintJSON.extra
+          ? Zotero.Utilities.Internal.extractExtraFields(preprintJSON.extra)
+              .extra
+          : "";
+      // We generally want to keep non-bibliographic extra lines, but remove arXiv info
+      if (!getPref("merge.arXivExtra")) {
         notes = notes
           .split("\n")
           .filter((line) => !line.startsWith("arXiv:"))
           .join("\n");
-      if (notes) journalJSON.extra += "\n" + notes;
+      }
+      const journalExtra =
+        typeof journalJSON.extra === "string" ? journalJSON.extra : "";
+      journalJSON.extra = [journalExtra, notes]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join("\n");
     }
 
     /* Avoid citation key collision after preprint item updates (say year)
@@ -209,16 +216,19 @@ export class arXivMerge {
      * If we do nothing, after `preprintItem.saveTx`, the citation key will update
      * to li_wang_2024-1, which is something we don't want. One approach is to fix
      * the citation key for the preprint item. But it involves working with BBT.
-     * The workaround here is to set a random citation key for the published item.
+     * The workaround here is to set a random citation key on the soon-to-be-trashed
+     * published item before overwriting the preprint item.
      * TODO: What if the user wants to keep the citation key (not fixed in BBT)?
      */
-    const tempExtra = Zotero.Utilities.Internal.combineExtraFields(
-      (journalJSON.extra ?? "") as string,
-      // @ts-expect-error key not listed in type
-      new Map([["Citation Key", crypto.randomUUID()]]),
-    );
-    publishedItem.setField("extra", tempExtra);
+    publishedItem.setField("citationKey", crypto.randomUUID());
     await publishedItem.saveTx();
+    // Clear existing data fields before `fromJSON()` so neither existing
+    // preprint fields nor base-mapped carryovers from `setType()` (e.g.
+    // `repository` -> `publisher`/`university`) block `fromJSON()`'s
+    // `migrateExtra` pass.
+    for (const field of preprintItem.getUsedFields(true)) {
+      preprintItem.setField(field, false);
+    }
     preprintItem.fromJSON(journalJSON);
     /* Persist the new item type before any child attachment is saved or
      * trashed. Saving or trashing a child reloads the master item's primary
