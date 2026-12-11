@@ -41,10 +41,12 @@ function isKnownPreprintHost(host: string): boolean {
   return Object.values(KNOWN_PREPRINT_SERVERS).includes(host);
 }
 
-// Extract the arXiv version (e.g. 3 from "arXiv:1234.5678v3") embedded in a
-// PDF's full text.
+// Extract the arXiv version (e.g. 3 from "arXiv:1234.5678v3", 2 from the
+// old-style "arXiv:hep-th/9612115v2") embedded in a PDF's full text.
 export function extractPDFVersion(fullText: string): number | undefined {
-  const match = fullText.match(/arXiv:[\d.]+v(\d+)/);
+  const match = fullText.match(
+    /arXiv:(?:[a-z][a-z.-]*\/\d{7}|\d{4}\.\d{4,5})v(\d+)/i,
+  );
   return match ? parseInt(match[1], 10) : undefined;
 }
 

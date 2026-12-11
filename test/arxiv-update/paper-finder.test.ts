@@ -84,6 +84,12 @@ describe("paper-finder", function () {
       assert.equal(extractPDFVersion("see arXiv:1234.5678v3 for details"), 3);
     });
 
+    it("extracts the version from old-style arXiv identifiers", function () {
+      assert.equal(extractPDFVersion("arXiv:hep-th/9612115v2 22 Dec 1996"), 2);
+      assert.equal(extractPDFVersion("arXiv:math.AG/0101001v1"), 1);
+      assert.equal(extractPDFVersion("arXiv:2112.05054v4 [gr-qc]"), 4);
+    });
+
     it("returns undefined when no version marker exists", function () {
       assert.isUndefined(extractPDFVersion("no version here"));
       assert.isUndefined(extractPDFVersion("arXiv:1234.5678"));
