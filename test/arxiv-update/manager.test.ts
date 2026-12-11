@@ -103,6 +103,72 @@ describe("update-manager", function () {
     assert.equal(merged.getDisplayTitle(), "Published title");
   });
 
+  describe("update.checkArXivVersion", function () {
+    const abstractPage =
+      '<html data-doi="10.1000/published"><strong>[v3]</strong></html>';
+
+    // Capture arXiv PDF downloads instead of reaching the network.
+    async function withImportFromURLStub(
+      run: (imports: Record<string, unknown>[]) => Promise<void>,
+    ) {
+      const imports: Record<string, unknown>[] = [];
+      const original = Zotero.Attachments.importFromURL;
+      Zotero.Attachments.importFromURL = (async (
+        options: Record<string, unknown>,
+      ) => {
+        imports.push(options);
+        return createJournalItem({ doi: "10.1000/stub", title: "Stub" });
+      }) as typeof Zotero.Attachments.importFromURL;
+      try {
+        await run(imports);
+      } finally {
+        Zotero.Attachments.importFromURL = original;
+        setPluginPref("update.checkArXivVersion", false);
+      }
+    }
+
+    it("attaches the latest arXiv PDF when a published version is found", async function () {
+      await withImportFromURLStub(async (imports) => {
+        setPluginPref("downloadJournalPDF", false);
+        setPluginPref("update.checkArXivVersion", true);
+        const item = await createPreprintItem();
+        const { fetcher } = createFetcher({
+          fetchText: async () => abstractPage,
+        });
+        const { queue, manager } = createUpdateManager({ fetcher });
+
+        manager.createUpdateTasks([item]);
+        await queue.onIdle();
+
+        assert.equal(manager.getRows()[0].status, "updated");
+        assert.lengthOf(imports, 1);
+        assert.include(imports[0], {
+          parentItemID: item.id,
+          url: "https://arxiv.org/pdf/1234.5678",
+          title: "arXiv v3 PDF",
+        });
+      });
+    });
+
+    it("does not check arXiv when the pref is off", async function () {
+      await withImportFromURLStub(async (imports) => {
+        setPluginPref("downloadJournalPDF", false);
+        const item = await createPreprintItem();
+        const { fetcher, calls } = createFetcher({
+          fetchText: async () => abstractPage,
+        });
+        const { queue, manager } = createUpdateManager({ fetcher });
+
+        manager.createUpdateTasks([item]);
+        await queue.onIdle();
+
+        assert.equal(manager.getRows()[0].status, "updated");
+        assert.lengthOf(calls, 1, "only the related-DOI lookup");
+        assert.lengthOf(imports, 0);
+      });
+    });
+  });
+
   it("imports into the preprint item's library and collections", async function () {
     setPluginPref("downloadJournalPDF", false);
     const collection = new Zotero.Collection();

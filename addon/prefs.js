@@ -21,3 +21,4 @@ pref("__prefsPrefix__.merge.arXivURL", false);
 pref("__prefsPrefix__.merge.trashUnannotatedPDF", false);
 pref("__prefsPrefix__.update.concurrency", 2);
 pref("__prefsPrefix__.update.alwaysShowButton", false);
+pref("__prefsPrefix__.update.checkArXivVersion", false);
