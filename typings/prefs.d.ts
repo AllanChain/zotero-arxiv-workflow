@@ -27,6 +27,7 @@ declare namespace _ZoteroTypes {
       "merge.trashUnannotatedPDF": boolean;
       "update.concurrency": number;
       "update.alwaysShowButton": boolean;
+      "update.checkArXivVersion": boolean;
     };
   }
 }

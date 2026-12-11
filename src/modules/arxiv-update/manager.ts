@@ -332,6 +332,24 @@ export class UpdateManager {
     if (!journalItem) return reportProgress("download-error");
     await journalItem.saveTx();
 
+    // Check arXiv for a newer version before merging: the merge may replace
+    // the arXiv URL and trash the local PDFs the check reads. When the found
+    // paper is the arXiv record itself, its PDF already is the latest one.
+    let newerArXivPDF: PaperIdentifier | undefined;
+    if (
+      getPref("update.checkArXivVersion") &&
+      paper.url !== preprintItem.getField("url")
+    ) {
+      try {
+        newerArXivPDF = await new PaperFinder(
+          preprintItem,
+          this.fetcher,
+        ).arXivPDF();
+      } catch (e) {
+        ztoolkit.log("Error checking arXiv version:", e);
+      }
+    }
+
     let hasErrorDownloadingPDF = false;
     if (
       getPref("downloadJournalPDF") &&
@@ -356,6 +374,23 @@ export class UpdateManager {
       }
     }
     await arXivMerge.merge(preprintItem, journalItem, true);
+
+    if (newerArXivPDF?.url) {
+      reportProgress("downloading-pdf");
+      try {
+        await Zotero.Attachments.importFromURL({
+          libraryID: preprintItem.libraryID,
+          parentItemID: preprintItem.id,
+          // The unversioned PDF URL always serves the latest version.
+          url: newerArXivPDF.url.replace("/abs/", "/pdf/").replace(/v\d+$/, ""),
+          title: `arXiv ${newerArXivPDF.title}`,
+          contentType: "application/pdf",
+        });
+      } catch (e) {
+        ztoolkit.log("Error downloading arXiv PDF:", e);
+        hasErrorDownloadingPDF = true;
+      }
+    }
 
     if (hasErrorDownloadingPDF) {
       reportProgress(

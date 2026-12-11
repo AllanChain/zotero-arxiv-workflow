@@ -37,6 +37,7 @@ export type FluentMessageId =
   | 'pref-source-semanticScholar-apiKey'
   | 'pref-update'
   | 'pref-update-alwaysShowButton'
+  | 'pref-update-checkArXivVersion'
   | 'pref-update-concurrency'
   | 'prefs-title'
   | 'review-action'
