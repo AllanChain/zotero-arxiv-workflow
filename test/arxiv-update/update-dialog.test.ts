@@ -5,14 +5,10 @@ import type Addon from "@/addon";
 import { config } from "@pkg";
 import { arXivUpdate, isUpdateMenuVisible } from "@/modules/arxiv-update";
 import { UpdateManager } from "@/modules/arxiv-update/manager";
+import { PaperFinder } from "@/modules/arxiv-update/paper-finder";
 import { UpdateDialog } from "@/modules/arxiv-update/update-dialog";
 import { STATUS_COLOR } from "@/modules/arxiv-update/status";
-import type {
-  FinderIterator,
-  PaperIdentifier,
-  TentativePaperIdentifier,
-  UpdateTableData,
-} from "@/types";
+import type { TentativePaperIdentifier, UpdateTableData } from "@/types";
 import { getString } from "@/utils/locale";
 import { clearLibrary, getPlugin, setPluginPref } from "@test/helpers";
 import {
@@ -184,33 +180,10 @@ describe("update-dialog", function () {
             : `https://pubmed.ncbi.nlm.nih.gov/30000000${id}/`),
       },
     };
-    // This fake pipeline is already paused at the confirmation point; a
-    // resumed run (skip) finds no further paper, matching the real finder
-    // when the only candidate was the one just rejected.
-    const iterator = {
-      async next(): Promise<
-        IteratorResult<never, PaperIdentifier | undefined>
-      > {
-        return { done: true, value: undefined };
-      },
-      async return(): Promise<
-        IteratorResult<never, PaperIdentifier | undefined>
-      > {
-        return { done: true, value: undefined };
-      },
-      async throw(
-        err?: unknown,
-      ): Promise<IteratorResult<never, PaperIdentifier | undefined>> {
-        throw err;
-      },
-      [Symbol.asyncIterator]() {
-        return this;
-      },
-    } as FinderIterator;
     manager.reviews.set(id, {
       item: Zotero.Items.get(id)!,
       paper,
-      iterator,
+      finder: new PaperFinder(Zotero.Items.get(id)!, createFetcher().fetcher),
     });
     return {
       id,

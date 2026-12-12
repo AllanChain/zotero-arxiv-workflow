@@ -4,8 +4,8 @@ import {
   UpdateManager,
   type UpdateManagerOptions,
 } from "@/modules/arxiv-update/manager";
-import type { PaperIdentifier } from "@/types";
-import { setPluginPref } from "@test/helpers";
+import type { ArXivPaperIdentifier, PaperIdentifier } from "@/types";
+import { createPDFAttachment, setPluginPref } from "@test/helpers";
 
 /** Update sources toggleable via the `updateSource.*` prefs. */
 export const UPDATE_SOURCES = [
@@ -23,6 +23,7 @@ export function resetUpdateSourcePrefs() {
   for (const source of UPDATE_SOURCES) {
     setPluginPref(`updateSource.${source}`, true);
   }
+  setPluginPref("updateSource.arXiv.alwaysCheck", false);
   // `updateSource.*` also holds credentials, not just toggles; reset them all
   // so no suite has to remember the individual keys (the profile is shared).
   setPluginPref("updateSource.semanticScholar.apiKey", "");
@@ -157,16 +158,31 @@ export async function getItem(id: number): Promise<Zotero.Item> {
   return item;
 }
 
+// Offline stand-in for downloading an arXiv PDF: creates a local PDF
+// attachment on the target item without touching the network.
+export async function stubDownloadArXivPDF(
+  targetItem: Zotero.Item,
+  arxiv: ArXivPaperIdentifier,
+): Promise<Zotero.Item | false> {
+  return createPDFAttachment(targetItem, {
+    path: "/tmp/arxiv.pdf",
+    title: arxiv.title,
+    url: arxiv.pdfUrl,
+  });
+}
+
 // An UpdateManager whose queue really executes tasks, with the network seams
 // injected so the whole update pipeline runs without real requests.
 export function createUpdateManager(overrides: {
   fetcher: Fetcher;
   createItem?: UpdateManagerOptions["createItem"];
+  downloadArXivPDF?: UpdateManagerOptions["downloadArXivPDF"];
 }) {
   const queue = new PQueue({ concurrency: 1 });
   const manager = new UpdateManager(queue, {
     fetcher: overrides.fetcher,
     createItem: overrides.createItem ?? createJournalItem,
+    downloadArXivPDF: overrides.downloadArXivPDF ?? stubDownloadArXivPDF,
   });
   return { queue, manager };
 }

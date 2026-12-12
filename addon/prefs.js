@@ -12,6 +12,7 @@ pref("__prefsPrefix__.updateSource.pubmed", true);
 pref("__prefsPrefix__.updateSource.crossref", true);
 pref("__prefsPrefix__.updateSource.crossref.email", "");
 pref("__prefsPrefix__.updateSource.arXiv", true);
+pref("__prefsPrefix__.updateSource.arXiv.alwaysCheck", false);
 pref("__prefsPrefix__.mergePreferJournalPDF", true);
 pref(
   "__prefsPrefix__.merge.reservedKeys",

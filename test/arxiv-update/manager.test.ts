@@ -7,9 +7,18 @@ import {
   UpdateManager,
 } from "@/modules/arxiv-update/manager";
 import { UpdateDialog } from "@/modules/arxiv-update/update-dialog";
-import { SOURCE_KEYS, type PaperIdentifier } from "@/types";
+import {
+  SOURCE_KEYS,
+  type ArXivPaperIdentifier,
+  type PaperIdentifier,
+} from "@/types";
 import { getString } from "@/utils/locale";
-import { clearLibrary, getPlugin, setPluginPref } from "@test/helpers";
+import {
+  clearLibrary,
+  createPDFAttachment,
+  getPlugin,
+  setPluginPref,
+} from "@test/helpers";
 import {
   createDBLPFuzzyHit,
   createFetcher,
@@ -19,6 +28,7 @@ import {
   createUpdateManager,
   getItem,
   resetUpdateSourcePrefs,
+  stubDownloadArXivPDF,
 } from "./helpers";
 
 /**
@@ -43,6 +53,8 @@ describe("update-manager", function () {
 
   afterEach(async function () {
     setPluginPref("downloadJournalPDF", true);
+    setPluginPref("merge.trashUnannotatedPDF", false);
+    setPluginPref("mergePreferJournalPDF", true);
     resetUpdateSourcePrefs();
     // Never leave a dialog window/table pointing at our swapped manager.
     UpdateDialog.window = undefined;
@@ -76,6 +88,14 @@ describe("update-manager", function () {
     }
   }
 
+  function pdfTitlesOf(item: Zotero.Item): string[] {
+    return item
+      .getAttachments()
+      .map((id: number) => Zotero.Items.get(id))
+      .filter((att) => att && att.isPDFAttachment())
+      .map((att) => att.getField("title"));
+  }
+
   it("finds a DOI, imports the journal item, and merges it into the preprint", async function () {
     setPluginPref("downloadJournalPDF", false);
     const item = await createPreprintItem();
@@ -102,6 +122,363 @@ describe("update-manager", function () {
     assert.equal(merged.itemType, "journalArticle");
     assert.equal(merged.getField("DOI"), "10.1000/published");
     assert.equal(merged.getDisplayTitle(), "Published title");
+  });
+
+  describe("arXiv version checks on update", function () {
+    const abstractPage =
+      '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/1234.5678" />' +
+      '<body data-doi="10.1000/published"><strong>[v3]</strong></body></html>';
+
+    async function withPDFFullText(text: string, fn: () => Promise<void>) {
+      const origGetFullText = Zotero.PDFWorker.getFullText;
+      Zotero.PDFWorker.getFullText = async () => ({ text });
+      try {
+        await fn();
+      } finally {
+        Zotero.PDFWorker.getFullText = origGetFullText;
+      }
+    }
+
+    async function withJournalPDFStub(
+      addAvailableFile: typeof Zotero.Attachments.addAvailableFile,
+      fn: () => Promise<void>,
+    ) {
+      const origCanFind = Zotero.Attachments.canFindPDFForItem;
+      const origAddFile = Zotero.Attachments.addAvailableFile;
+      Zotero.Attachments.canFindPDFForItem = () => true;
+      Zotero.Attachments.addAvailableFile = addAvailableFile;
+      try {
+        await fn();
+      } finally {
+        Zotero.Attachments.canFindPDFForItem = origCanFind;
+        Zotero.Attachments.addAvailableFile = origAddFile;
+      }
+    }
+
+    function spyDownloadArXivPDF() {
+      const downloaded: ArXivPaperIdentifier[] = [];
+      return {
+        downloaded,
+        downloadArXivPDF: async (
+          targetItem: Zotero.Item,
+          arxiv: ArXivPaperIdentifier,
+        ) => {
+          downloaded.push(arxiv);
+          return stubDownloadArXivPDF(targetItem, arxiv);
+        },
+      };
+    }
+
+    it("downloads journal PDF and latest arXiv PDF in preference order when alwaysCheck is on", async function () {
+      setPluginPref("downloadJournalPDF", true);
+      setPluginPref("mergePreferJournalPDF", true);
+      setPluginPref("updateSource.arXiv.alwaysCheck", true);
+      const item = await createPreprintItem();
+      const { fetcher, calls } = createFetcher({
+        fetchText: async () => abstractPage,
+      });
+      const { downloaded, downloadArXivPDF } = spyDownloadArXivPDF();
+      const { queue, manager } = createUpdateManager({
+        fetcher,
+        downloadArXivPDF,
+      });
+
+      await withJournalPDFStub(
+        async (parent) =>
+          createPDFAttachment(parent, {
+            path: "/tmp/journal.pdf",
+            title: "Temp",
+            url: "https://publisher.example/paper.pdf",
+          }),
+        async () => {
+          manager.createUpdateTasks([item]);
+          await queue.onIdle();
+        },
+      );
+
+      const row = manager.getRow(item.id);
+      assert.equal(row?.status, "updated");
+      assert.equal(row?.sources?.arXivPDF?.outcome, "found");
+      assert.lengthOf(
+        calls,
+        1,
+        "abstract HTML should be fetched once and reused across channels",
+      );
+      assert.deepEqual(downloaded, [
+        {
+          url: "https://arxiv.org/abs/1234.5678",
+          pdfUrl: "https://arxiv.org/pdf/1234.5678",
+          title: "arXiv v3 PDF",
+        },
+      ]);
+
+      const merged = await getItem(item.id);
+      assert.equal(merged.itemType, "journalArticle");
+      assert.equal(merged.getField("DOI"), "10.1000/published");
+      assert.includeMembers(pdfTitlesOf(merged), [
+        "Published PDF",
+        "arXiv v3 PDF",
+      ]);
+
+      const attachments = merged
+        .getAttachments()
+        .map((id: number) => Zotero.Items.get(id))
+        .filter((att): att is Zotero.Item =>
+          Boolean(att && att.isPDFAttachment()),
+        );
+      const journalAtt = attachments.find(
+        (att) => att.getField("title") === "Published PDF",
+      );
+      const arxivAtt = attachments.find(
+        (att) => att.getField("title") === "arXiv v3 PDF",
+      );
+      assert.isDefined(journalAtt);
+      assert.isDefined(arxivAtt);
+      assert.isBelow(
+        new Date(journalAtt!.dateAdded).getTime(),
+        new Date(arxivAtt!.dateAdded).getTime(),
+      );
+    });
+
+    it("passes canonical options to Zotero.Attachments.importFromURL by default", async function () {
+      setPluginPref("downloadJournalPDF", false);
+      setPluginPref("updateSource.arXiv.alwaysCheck", true);
+      const item = await createPreprintItem(
+        "https://arxiv.org/abs/1234.5678v1",
+      );
+      const { fetcher } = createFetcher({
+        fetchText: async () => abstractPage,
+      });
+
+      const imports: Record<string, unknown>[] = [];
+      const original = Zotero.Attachments.importFromURL;
+      Zotero.Attachments.importFromURL = (async (
+        options: Record<string, unknown>,
+      ) => {
+        imports.push(options);
+        const parent = await getItem(options.parentItemID as number);
+        return createPDFAttachment(parent, {
+          path: "/tmp/arxiv.pdf",
+          title: options.title as string,
+          url: options.url as string,
+        });
+      }) as typeof Zotero.Attachments.importFromURL;
+
+      try {
+        const queue = new PQueue({ concurrency: 1 });
+        const manager = new UpdateManager(queue, {
+          fetcher,
+          createItem: createJournalItem,
+        });
+
+        manager.createUpdateTasks([item]);
+        await queue.onIdle();
+
+        assert.equal(manager.getRow(item.id)?.status, "updated");
+        assert.lengthOf(imports, 1);
+        assert.include(imports[0], {
+          libraryID: item.libraryID,
+          url: "https://arxiv.org/pdf/1234.5678",
+          title: "arXiv v3 PDF",
+          contentType: "application/pdf",
+          renameIfAllowedType: true,
+          referrer: "https://arxiv.org/abs/1234.5678v1",
+        });
+      } finally {
+        Zotero.Attachments.importFromURL = original;
+      }
+    });
+
+    for (const tc of [
+      {
+        name: "skips checking arXiv when a published version is found and alwaysCheck is off",
+        arXiv: true,
+        alwaysCheck: false,
+      },
+      {
+        name: "respects the updateSource.arXiv master switch even when alwaysCheck is on",
+        arXiv: false,
+        alwaysCheck: true,
+      },
+    ]) {
+      it(tc.name, async function () {
+        setPluginPref("downloadJournalPDF", false);
+        setPluginPref("updateSource.arXiv", tc.arXiv);
+        setPluginPref("updateSource.arXiv.alwaysCheck", tc.alwaysCheck);
+        const item = await createPreprintItem();
+        const { fetcher, calls } = createFetcher({
+          fetchText: async () => abstractPage,
+        });
+        const { downloaded, downloadArXivPDF } = spyDownloadArXivPDF();
+        const { queue, manager } = createUpdateManager({
+          fetcher,
+          downloadArXivPDF,
+        });
+
+        manager.createUpdateTasks([item]);
+        await queue.onIdle();
+
+        const row = manager.getRow(item.id);
+        assert.equal(row?.status, "updated");
+        assert.isUndefined(row?.sources?.arXivPDF);
+        assert.lengthOf(calls, 1, "only the related-DOI lookup");
+        assert.isEmpty(downloaded);
+      });
+    }
+
+    it("skips arXiv PDF download when local PDF is already at the latest version", async function () {
+      await withPDFFullText("arXiv:1234.5678v3", async () => {
+        setPluginPref("downloadJournalPDF", false);
+        setPluginPref("updateSource.arXiv.alwaysCheck", true);
+        const item = await createPreprintItem();
+        await createPDFAttachment(item, {
+          path: "/tmp/v3.pdf",
+          title: "Existing v3 PDF",
+          url: "https://arxiv.org/pdf/1234.5678v3",
+        });
+        const { fetcher } = createFetcher({
+          fetchText: async () => abstractPage,
+        });
+        const { downloaded, downloadArXivPDF } = spyDownloadArXivPDF();
+        const { queue, manager } = createUpdateManager({
+          fetcher,
+          downloadArXivPDF,
+        });
+
+        manager.createUpdateTasks([item]);
+        await queue.onIdle();
+
+        const row = manager.getRow(item.id);
+        assert.equal(row?.status, "updated");
+        assert.equal(row?.sources?.arXivPDF?.outcome, "empty");
+        assert.isEmpty(downloaded);
+
+        const merged = await getItem(item.id);
+        assert.equal(merged.itemType, "journalArticle");
+        assert.deepEqual(pdfTitlesOf(merged), ["Existing v3 PDF"]);
+      });
+    });
+
+    it("checks arXiv after confirming a fuzzy match when alwaysCheck is on", async function () {
+      setPluginPref("downloadJournalPDF", false);
+      setPluginPref("updateSource.arXiv.alwaysCheck", true);
+      const item = await createSOAPPreprint(undefined, { date: "2024-09-17" });
+      const { fetcher, calls } = createFetcher({
+        fetchText: async () =>
+          '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/2409.11321" /><strong>[v4]</strong></html>',
+        fetchJSON: async (url) => {
+          if (url.includes("semanticscholar")) return {};
+          if (url.includes("dblp")) {
+            return { result: { hits: { hit: [createDBLPFuzzyHit()] } } };
+          }
+          return {};
+        },
+      });
+      const { downloaded, downloadArXivPDF } = spyDownloadArXivPDF();
+      const { queue, manager } = createUpdateManager({
+        fetcher,
+        downloadArXivPDF,
+      });
+
+      manager.createUpdateTasks([item]);
+      await queue.onIdle();
+      assert.equal(manager.getRow(item.id)?.status, "needs-confirmation");
+
+      const statuses = trackStatuses(manager);
+      await manager.confirm(item.id);
+      await queue.onIdle();
+
+      assert.equal(statuses[0], "finding-update");
+      assertInOrder(
+        statuses,
+        "finding-update",
+        "downloading-metadata",
+        "downloading-pdf",
+        "updated",
+      );
+      const row = manager.getRow(item.id);
+      assert.equal(row?.status, "updated");
+      assert.equal(row?.sources?.arXivPDF?.outcome, "found");
+      assert.lengthOf(
+        calls.filter((c) => c.type === "text"),
+        1,
+        "cached abstract HTML should survive confirmation pause",
+      );
+      assert.lengthOf(downloaded, 1);
+      assert.equal(downloaded[0].title, "arXiv v4 PDF");
+    });
+
+    it("still downloads arXiv PDF and trashes old unannotated PDF when journal PDF download fails", async function () {
+      await withPDFFullText("arXiv:1234.5678v1", async () => {
+        setPluginPref("downloadJournalPDF", true);
+        setPluginPref("merge.trashUnannotatedPDF", true);
+        setPluginPref("updateSource.arXiv.alwaysCheck", true);
+        const item = await createPreprintItem();
+        await createPDFAttachment(item, {
+          path: "/tmp/old-v1.pdf",
+          title: "Old v1 PDF",
+          url: "https://arxiv.org/pdf/1234.5678v1",
+        });
+        const { fetcher } = createFetcher({
+          fetchText: async () => abstractPage,
+        });
+        const { queue, manager } = createUpdateManager({ fetcher });
+
+        await withJournalPDFStub(
+          async () => {
+            throw new Error("publisher error");
+          },
+          async () => {
+            manager.createUpdateTasks([item]);
+            await queue.onIdle();
+          },
+        );
+
+        const row = manager.getRow(item.id);
+        assert.equal(row?.status, "updated");
+        assert.equal(
+          row?.message,
+          getString("update-message", "download-pdf-error"),
+        );
+        const merged = await getItem(item.id);
+        assert.deepEqual(pdfTitlesOf(merged), ["arXiv v3 PDF"]);
+      });
+    });
+
+    it("keeps the old unannotated PDF when trashUnannotatedPDF is on and arXiv PDF download fails", async function () {
+      await withPDFFullText("arXiv:1234.5678v1", async () => {
+        setPluginPref("downloadJournalPDF", false);
+        setPluginPref("merge.trashUnannotatedPDF", true);
+        setPluginPref("updateSource.arXiv.alwaysCheck", true);
+        const item = await createPreprintItem();
+        await createPDFAttachment(item, {
+          path: "/tmp/old-v1.pdf",
+          title: "Old v1 PDF",
+          url: "https://arxiv.org/pdf/1234.5678v1",
+        });
+        const { fetcher } = createFetcher({
+          fetchText: async () => abstractPage,
+        });
+        const { queue, manager } = createUpdateManager({
+          fetcher,
+          downloadArXivPDF: async () => {
+            throw new Error("arXiv download failed");
+          },
+        });
+
+        manager.createUpdateTasks([item]);
+        await queue.onIdle();
+
+        const row = manager.getRow(item.id);
+        assert.equal(row?.status, "updated");
+        assert.equal(
+          row?.message,
+          getString("update-message", "download-pdf-error"),
+        );
+        const merged = await getItem(item.id);
+        assert.deepEqual(pdfTitlesOf(merged), ["Old v1 PDF"]);
+      });
+    });
   });
 
   it("imports into the preprint item's library and collections", async function () {
@@ -255,7 +632,8 @@ describe("update-manager", function () {
     setPluginPref("downloadJournalPDF", false);
     const item = await createPreprintItem();
     const { fetcher } = createFetcher({
-      fetchText: async () => "<html><strong>[v2]</strong></html>",
+      fetchText: async () =>
+        '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/1234.5678" /><strong>[v2]</strong></html>',
       fetchJSON: async () => ({}),
     });
     let located: PaperIdentifier | undefined;
@@ -273,11 +651,13 @@ describe("update-manager", function () {
     assert.equal(manager.getRows()[0].status, "updated");
     assert.deepEqual(located, {
       url: "https://arxiv.org/abs/1234.5678",
-      title: "v2 PDF",
+      pdfUrl: "https://arxiv.org/pdf/1234.5678",
+      title: "arXiv v2 PDF",
     });
     const merged = await getItem(item.id);
     assert.equal(merged.itemType, "journalArticle");
     assert.equal(merged.getField("url"), "https://arxiv.org/abs/1234.5678");
+    assert.deepEqual(pdfTitlesOf(merged), ["arXiv v2 PDF"]);
   });
 
   it("routes the URL import through the injected fetcher", async function () {
@@ -286,7 +666,8 @@ describe("update-manager", function () {
     // No `createItem` stub: exercise the real default import, which must reach
     // the raw-request seam of the injected fetcher (and stop there).
     const { fetcher, calls } = createFetcher({
-      fetchText: async () => "<html><strong>[v2]</strong></html>",
+      fetchText: async () =>
+        '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/1234.5678" /><strong>[v2]</strong></html>',
       fetchJSON: async () => ({}),
       request: async () => {
         throw new Error("import request reached");
@@ -413,7 +794,8 @@ describe("update-manager", function () {
       setPluginPref("updateSource.arXiv", true);
       const item = await createSOAPPreprint(undefined, { date: "2024-09-17" });
       const { fetcher } = createFetcher({
-        fetchText: async () => "<html><strong>[v2]</strong></html>",
+        fetchText: async () =>
+          '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/2409.11321" /><strong>[v2]</strong></html>',
         fetchJSON: async (url) => {
           if (url.includes("semanticscholar")) return {};
           if (url.includes("dblp")) {
@@ -442,7 +824,8 @@ describe("update-manager", function () {
       assert.equal(row?.status, "updated");
       assert.deepEqual(located, {
         url: "https://arxiv.org/abs/2409.11321",
-        title: "v2 PDF",
+        pdfUrl: "https://arxiv.org/pdf/2409.11321",
+        title: "arXiv v2 PDF",
       });
       // The resumed finder keeps its callback and the row keeps the earlier
       // entries: arXiv is added once and its running check is replaced by the

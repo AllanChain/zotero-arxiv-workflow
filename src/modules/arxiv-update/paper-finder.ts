@@ -8,8 +8,8 @@ import {
   yearGatePasses,
 } from "../../utils/title-match";
 import {
+  ArXivPaperIdentifier,
   CandidateSource,
-  FinderIterator,
   PaperIdentifier,
   PaperTarget,
   SourceCheck,
@@ -77,6 +77,19 @@ export function localarXivVersion(pdfFullTexts: string[]): {
 export function extractOnlineVersion(html: string): number | undefined {
   const match = html.match(/<strong>\[v(\d+)\]<\/strong>/);
   return match ? parseInt(match[1], 10) : undefined;
+}
+
+// Extract the canonical PDF URL from arXiv's Highwire Press meta tag.
+export function extractArXivPDFURL(html: string): string | undefined {
+  const match =
+    html.match(
+      /<meta\s+[^>]*\bname=["']citation_pdf_url["'][^>]*\bcontent=["']([^"']+)["'][^>]*>/i,
+    ) ??
+    html.match(
+      /<meta\s+[^>]*\bcontent=["']([^"']+)["'][^>]*\bname=["']citation_pdf_url["'][^>]*>/i,
+    );
+  const url = match?.[1];
+  return url && safeURL(url) ? url : undefined;
 }
 
 // Number of esummary records to check per PubMed search: relevance ranking
@@ -226,6 +239,7 @@ export class PaperFinder {
   private readonly preprintDOI: string | undefined;
   private readonly firstAuthor: string | undefined;
   private readonly preprintYear: string;
+  private arXivHTMLPromise?: Promise<string>;
 
   constructor(
     preprintItem: Zotero.Item,
@@ -254,13 +268,55 @@ export class PaperFinder {
     this.preprintYear = preprintItem.getField("year");
   }
 
-  async *find(report?: SourceReporter): FinderIterator {
+  private fetchArXivHTML(): Promise<string> {
+    if (!this.arXivHTMLPromise) {
+      this.arXivHTMLPromise = this.fetch
+        .fetchText(this.preprintURL)
+        .catch((err) => {
+          this.arXivHTMLPromise = undefined;
+          throw err;
+        });
+    }
+    return this.arXivHTMLPromise;
+  }
+
+  // A failing finder must not abort the others, and a failure is not an
+  // absence: a finder that threw is surfaced as `failed`. `track` is the
+  // single result→check point, so a source's two states cannot disagree.
+  private async track<T>(
+    key: SourceKey,
+    run: () => Promise<T>,
+    isFound: (result: T) => boolean,
+    report?: SourceReporter,
+  ): Promise<T | undefined> {
+    report?.({ key, outcome: "running" });
+    try {
+      const result = await run();
+      const found = isFound(result);
+      report?.({ key, outcome: found ? "found" : "empty" });
+      if (!found) ztoolkit.log(`No result from ${key} for "${this.title}"`);
+      return result;
+    } catch (e) {
+      ztoolkit.log(`${key} failed:`, String(e));
+      report?.({ key, outcome: "failed", detail: String(e) });
+      return undefined;
+    }
+  }
+
+  /**
+   * Locate a published version across the configured bibliographic sources.
+   * Returns an exact match immediately, else the strongest tentative fuzzy
+   * match for confirmation, or `undefined` when nothing matches.
+   */
+  async findPublished(
+    report?: SourceReporter,
+  ): Promise<PaperIdentifier | undefined> {
     // Every published-version finder yields its candidates in preference
-    // order; find() makes the only decision. A definitive (exact) match is
-    // "good enough": it wins immediately, and later sources are never
-    // queried. Fuzzy matches are never good enough: the strongest one across
-    // *all* sources is held for user confirmation, so e.g. a strong PubMed
-    // result beats a weak DBLP one regardless of finder order.
+    // order; findPublished() makes the only decision. A definitive (exact)
+    // match is "good enough": it wins immediately, and later sources are
+    // never queried. Fuzzy matches are never good enough: the strongest one
+    // across *all* sources is held for user confirmation, so e.g. a strong
+    // PubMed result beats a weak DBLP one regardless of finder order.
     const publishedFinders: {
       name: SourceKey;
       enabled: boolean;
@@ -299,35 +355,14 @@ export class PaperFinder {
         run: () => this.crossref(),
       },
     ];
-    const arxivEnabled = getPref("updateSource.arXiv");
-    // A failing finder must not abort the others, and a failure is not an
-    // absence: a finder that threw is surfaced as `failed`. `track` is the
-    // single result→check point, so a source's two states cannot disagree.
-    const track = async <T>(
-      key: SourceKey,
-      run: () => Promise<T>,
-      isFound: (result: T) => boolean,
-    ): Promise<T | undefined> => {
-      report?.({ key, outcome: "running" });
-      try {
-        const result = await run();
-        const found = isFound(result);
-        report?.({ key, outcome: found ? "found" : "empty" });
-        if (!found) ztoolkit.log(`No result from ${key} for "${this.title}"`);
-        return result;
-      } catch (e) {
-        ztoolkit.log(`${key} failed:`, String(e));
-        report?.({ key, outcome: "failed", detail: String(e) });
-        return undefined;
-      }
-    };
     let best: TentativePaperIdentifier | undefined;
     for (const finder of publishedFinders) {
       if (!finder.enabled) continue;
-      const candidates = await track(
+      const candidates = await this.track(
         finder.name,
         finder.run,
         (found) => found.length > 0,
+        report,
       );
       if (!candidates?.length) continue;
       for (const candidate of candidates) {
@@ -342,26 +377,25 @@ export class PaperFinder {
       ztoolkit.log(
         `Tentative match "${best.candidate.candidateTitle}" (score=${best.candidate.score})`,
       );
-      // Pause the whole finding pipeline until the user decides. Yielding
-      // the candidate hands it to the caller for confirmation; resuming the
-      // pipeline means the candidate was rejected, so the remaining stages
-      // below run.
-      yield best;
     }
-    // The arXiv self-update is just another stage in the same pipeline. It
-    // only runs after a tentative candidate has been rejected (or when there
-    // was no candidate at all).
-    if (arxivEnabled) {
-      const arxivPDF = await track("arXivPDF", () => this.arXivPDF(), Boolean);
-      if (arxivPDF) return arxivPDF;
-    }
-    return undefined;
+    return best;
+  }
+
+  /**
+   * Check arXiv for a newer revision PDF when the arXiv source is enabled.
+   * Reuses the cached abstract HTML if `relatedDOI` fetched it.
+   */
+  async findArXiv(
+    report?: SourceReporter,
+  ): Promise<ArXivPaperIdentifier | undefined> {
+    if (!getPref("updateSource.arXiv")) return undefined;
+    return this.track("arXivPDF", () => this.arXivPDF(), Boolean, report);
   }
 
   async relatedDOI(): Promise<PaperIdentifier[]> {
     const server = this.preprintServer;
     if (server === "arxiv") {
-      const htmlContent = await this.fetch.fetchText(this.preprintURL);
+      const htmlContent = await this.fetchArXivHTML();
       const doiMatch = htmlContent.match(/data-doi="(?<doi>.*?)"/);
       const doi = cleanDOI(doiMatch?.groups?.doi);
       return doi ? [{ doi, title: "Published PDF" }] : [];
@@ -697,7 +731,7 @@ export class PaperFinder {
     });
   }
 
-  async arXivPDF(): Promise<PaperIdentifier | undefined> {
+  async arXivPDF(): Promise<ArXivPaperIdentifier | undefined> {
     if (this.preprintServer !== "arxiv") return undefined;
     // Having a local PDF does not mean we can extract version from it.
     // We skip updating if we fail to extract version, but we will try to
@@ -712,10 +746,16 @@ export class PaperFinder {
     const { hasPDF, version: localVersion } = localarXivVersion(pdfTexts);
     ztoolkit.log(`Current arXiv version: ${localVersion}`);
     if (hasPDF && localVersion === 0) return undefined;
-    const htmlContent = await this.fetch.fetchText(this.preprintURL);
+    const htmlContent = await this.fetchArXivHTML();
     const onlineVersion = extractOnlineVersion(htmlContent);
     if (onlineVersion === undefined) return undefined;
     if (hasPDF && onlineVersion <= localVersion) return undefined;
-    return { url: this.preprintURL, title: `v${onlineVersion} PDF` };
+    const pdfUrl = extractArXivPDFURL(htmlContent);
+    if (!pdfUrl) return undefined;
+    return {
+      url: this.preprintURL,
+      pdfUrl,
+      title: `arXiv v${onlineVersion} PDF`,
+    };
   }
 }

@@ -1,7 +1,10 @@
 <linkset>
   <html:link rel="localization" href="__addonRef__-preferences.ftl" />
 </linkset>
-<vbox id="zotero-prefpane-__addonRef__">
+<vbox
+  id="zotero-prefpane-__addonRef__"
+  onload="Zotero.__addonInstance__?.hooks.onPrefsLoad(window)"
+>
   <groupbox>
     <label><html:h2 data-l10n-id="pref-behavior"></html:h2></label>
     <checkbox
@@ -97,6 +100,12 @@
       id="zotero-prefpane-__addonRef__-source-arXiv"
       preference="extensions.zotero.__addonRef__.updateSource.arXiv"
       data-l10n-id="pref-source-arXiv"
+    />
+    <checkbox
+      id="zotero-prefpane-__addonRef__-source-arXiv-alwaysCheck"
+      class="sub-pref"
+      preference="extensions.zotero.__addonRef__.updateSource.arXiv.alwaysCheck"
+      data-l10n-id="pref-source-arXiv-alwaysCheck"
     />
   </groupbox>
   <groupbox>

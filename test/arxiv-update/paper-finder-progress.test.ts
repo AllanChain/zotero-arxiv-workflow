@@ -33,9 +33,10 @@ describe("paper-finder progress", function () {
     const { fetcher } = createFetcher(); // every source misses
     const checks: SourceCheck[] = [];
 
-    await new PaperFinder(item, fetcher)
-      .find((check) => checks.push(check))
-      .next();
+    const finder = new PaperFinder(item, fetcher);
+    const report = (check: SourceCheck) => checks.push(check);
+    await finder.findPublished(report);
+    await finder.findArXiv(report);
 
     // Order is not asserted: the run order lives in the finder. Each source
     // must report exactly once that it started and once that it ended.
@@ -61,9 +62,10 @@ describe("paper-finder progress", function () {
     const { fetcher } = createFetcher();
     const checks: SourceCheck[] = [];
 
-    await new PaperFinder(item, fetcher)
-      .find((check) => checks.push(check))
-      .next();
+    const finder = new PaperFinder(item, fetcher);
+    const report = (check: SourceCheck) => checks.push(check);
+    await finder.findPublished(report);
+    await finder.findArXiv(report);
 
     assert.deepEqual([...new Set(checks.map((check) => check.key))].sort(), [
       "crossref",
@@ -82,9 +84,10 @@ describe("paper-finder progress", function () {
     });
     const checks: SourceCheck[] = [];
 
-    await new PaperFinder(item, fetcher)
-      .find((check) => checks.push(check))
-      .next();
+    const finder = new PaperFinder(item, fetcher);
+    const report = (check: SourceCheck) => checks.push(check);
+    await finder.findPublished(report);
+    await finder.findArXiv(report);
 
     assert.deepEqual(
       checks.filter((check) => check.key === "relatedDOI"),
@@ -106,9 +109,9 @@ describe("paper-finder progress", function () {
     });
     const checks: SourceCheck[] = [];
 
-    await new PaperFinder(item, fetcher)
-      .find((check) => checks.push(check))
-      .next();
+    await new PaperFinder(item, fetcher).findPublished((check) =>
+      checks.push(check),
+    );
 
     assert.deepEqual(
       checks.map((check) => check.key),
