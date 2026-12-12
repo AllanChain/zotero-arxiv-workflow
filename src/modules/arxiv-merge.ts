@@ -271,12 +271,22 @@ export class arXivMerge {
       });
     }
     if (getPref("merge.trashUnannotatedPDF")) {
-      for (const attachmentID of preprintItem.getAttachments()) {
+      let hasReplacementPDF = false;
+      for (const attachmentID of publishedItem.getAttachments()) {
         const attachment = await Zotero.Items.getAsync(attachmentID);
-        if (!attachment) continue;
-        if (!attachment.isPDFAttachment()) continue;
-        if (attachment.getAnnotations().length) continue;
-        await Zotero.Items.trashTx(attachmentID);
+        if (attachment && attachment.isPDFAttachment()) {
+          hasReplacementPDF = true;
+          break;
+        }
+      }
+      if (hasReplacementPDF) {
+        for (const attachmentID of preprintItem.getAttachments()) {
+          const attachment = await Zotero.Items.getAsync(attachmentID);
+          if (!attachment) continue;
+          if (!attachment.isPDFAttachment()) continue;
+          if (attachment.getAnnotations().length) continue;
+          await Zotero.Items.trashTx(attachmentID);
+        }
       }
     }
     // Set prefered PDF

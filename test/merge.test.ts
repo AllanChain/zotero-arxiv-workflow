@@ -226,20 +226,43 @@ describe("merge", function () {
     });
     await annotation.saveTx();
 
+    await createPDFAttachment(publishedItem, {
+      path: "/tmp/published.pdf",
+      title: "Published PDF",
+      url: "https://example.com/published.pdf",
+    });
+
     await plugin.api.merge(preprintItem, publishedItem, true);
 
     const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
-    const pdfIDs = mergedItem.getAttachments().filter((id: number) => {
-      const att = Zotero.Items.get(id);
-      return att && att.isPDFAttachment();
-    });
-    assert.lengthOf(
-      pdfIDs,
-      1,
-      "Only the annotated PDF should survive the merge",
+    const pdfTitles = mergedItem
+      .getAttachments()
+      .map((id: number) => Zotero.Items.get(id))
+      .filter((att) => att && att.isPDFAttachment())
+      .map((att) => att.getField("title"));
+    assert.sameMembers(
+      pdfTitles,
+      ["Annotated PDF", "Published PDF"],
+      "Only the annotated preprint PDF and published PDF should survive",
     );
-    const survivingPDF = Zotero.Items.get(pdfIDs[0]);
-    assert.equal(survivingPDF.getField("title"), "Annotated PDF");
+  });
+
+  it("should keep unannotated preprint PDF when merge.trashUnannotatedPDF is enabled but published item has no PDF", async function () {
+    setPluginPref("merge.trashUnannotatedPDF", true);
+    const { preprintItem, publishedItem } = await createMergeItems();
+
+    await createPDFAttachment(preprintItem, {
+      path: "/tmp/preprint.pdf",
+      title: "Preprint PDF",
+      url: "https://arxiv.org/pdf/1234.5678",
+    });
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    assert.deepEqual(Object.keys(getPDFDatesByTitle(mergedItem)), [
+      "Preprint PDF",
+    ]);
   });
 
   it("should not create a link attachment when preprint already has a snapshot", async function () {
