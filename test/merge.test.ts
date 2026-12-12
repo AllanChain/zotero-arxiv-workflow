@@ -325,6 +325,43 @@ describe("merge", function () {
     assert.include(tags, "preprint-tag");
   });
 
+  it("should preserve ordering across multiple published PDFs when mergePreferJournalPDF is enabled", async function () {
+    setPluginPref("mergePreferJournalPDF", true);
+    const { preprintItem, publishedItem } = await createMergeItems();
+    const baseTime = new Date("2024-06-01T00:00:00.000Z").getTime();
+
+    const preprintPDF = await createPDFAttachment(preprintItem, {
+      path: "/tmp/preprint.pdf",
+      title: "Preprint PDF",
+      url: "https://arxiv.org/pdf/1234.5678v1",
+    });
+    preprintPDF.dateAdded = new Date(baseTime + 1000).toISOString();
+    await preprintPDF.saveTx();
+
+    const journalPDF = await createPDFAttachment(publishedItem, {
+      path: "/tmp/journal.pdf",
+      title: "Published PDF",
+      url: "https://example.com/journal.pdf",
+    });
+    journalPDF.dateAdded = new Date(baseTime + 2000).toISOString();
+    await journalPDF.saveTx();
+
+    const arXivPDF = await createPDFAttachment(publishedItem, {
+      path: "/tmp/arxiv-v2.pdf",
+      title: "arXiv v2 PDF",
+      url: "https://arxiv.org/pdf/1234.5678",
+    });
+    arXivPDF.dateAdded = new Date(baseTime + 3000).toISOString();
+    await arXivPDF.saveTx();
+
+    await plugin.api.merge(preprintItem, publishedItem, true);
+
+    const mergedItem = await Zotero.Items.getAsync(preprintItem.id);
+    const dates = getPDFDatesByTitle(mergedItem);
+    assert.isBelow(dates["Published PDF"], dates["arXiv v2 PDF"]);
+    assert.isBelow(dates["arXiv v2 PDF"], dates["Preprint PDF"]);
+  });
+
   it("should prefer journal PDF when mergePreferJournalPDF is enabled", async function () {
     setPluginPref("mergePreferJournalPDF", true);
     const { preprintItem, publishedItem } = await createMergeItems();
