@@ -26,6 +26,8 @@ source (https://github.com/zotero/zotero, `chrome/content/zotero/xpcom/`).
   via `resetUpdateSourcePrefs()`, not per-pref one-offs.
 - Keep tests offline: inject the `UpdateManager` seams and set
   `downloadJournalPDF` to `false`, or the task reaches the network.
+- Keep tests portable: assert behavior and state, not environment-dependent
+  details like rendered layout, window geometry, or timing.
 
 ## Bot challenges
 

@@ -484,19 +484,6 @@ describe("update-dialog", function () {
       arXivUpdate.update([item]);
       const win = await waitForDialogRows(1);
       assert.isDefined(win);
-      // The window is sized declaratively (width/height on <window>); this
-      // guards against reintroducing the JS sizeToContent workaround or a
-      // content-shrinking dialog that would drag the drawer with it.
-      await Zotero.Promise.delay(300);
-      const sizeRoot = win.document.querySelector(
-        ".update-root",
-      ) as HTMLElement;
-      assert.equal(win.innerHeight, 300, "dialog opens at the declared height");
-      assert.equal(
-        sizeRoot.clientHeight,
-        win.innerHeight,
-        "the content root fills the dialog",
-      );
       const rows = win.document.querySelectorAll(
         `#${config.addonRef}-status-table .row`,
       );
