@@ -154,9 +154,18 @@ export function isBetterCandidate(
   );
 }
 
+/** Extract a valid DOI from an API/page field, rejecting placeholders like "NA". */
+function cleanDOI(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  return Zotero.Utilities.cleanDOI(raw) ?? undefined;
+}
+
 function pubmedDOI(info: PubMedPaper): string | undefined {
   for (const idInfo of info.articleids ?? []) {
-    if (idInfo.idtype === "doi") return idInfo.value;
+    if (idInfo.idtype === "doi") {
+      const doi = cleanDOI(idInfo.value);
+      if (doi) return doi;
+    }
   }
   return undefined;
 }
@@ -309,7 +318,7 @@ export class PaperFinder {
     if (urlHost === KNOWN_PREPRINT_SERVERS.arxiv) {
       const htmlContent = await this.fetch.fetchText(this.preprintURL);
       const doiMatch = htmlContent.match(/data-doi="(?<doi>.*?)"/);
-      const doi = doiMatch?.groups?.doi;
+      const doi = cleanDOI(doiMatch?.groups?.doi);
       return doi ? [{ doi, title: "Published PDF" }] : [];
     } else if (
       urlHost === KNOWN_PREPRINT_SERVERS.biorxiv ||
@@ -322,8 +331,15 @@ export class PaperFinder {
         urlHost === KNOWN_PREPRINT_SERVERS.biorxiv
           ? `https://api.biorxiv.org/details/biorxiv/${arxivID}`
           : `https://api.medrxiv.org/details/medrxiv/${arxivID}`;
-      const json = await this.fetch.fetchJSON(apiURL);
-      const doi = json.collection?.[0]?.published as string | undefined;
+      const json = await this.fetch.fetchJSON<{
+        collection?: Array<{ published?: unknown }>;
+      }>(apiURL);
+      const collection = json.collection ?? [];
+      let doi: string | undefined;
+      for (let i = collection.length - 1; i >= 0; i--) {
+        doi = cleanDOI(collection[i]?.published);
+        if (doi) break;
+      }
       return doi ? [{ doi, title: "Published PDF" }] : [];
     } else if (urlHost === KNOWN_PREPRINT_SERVERS.chemrxiv) {
       const arxivID = this.preprintURL.match(/\/(?<arxivID>[\da-f]+)$/)?.groups
@@ -331,7 +347,7 @@ export class PaperFinder {
       if (!arxivID) return [];
       const apiURL = `https://chemrxiv.org/engage/chemrxiv/public-api/v1/items/${arxivID}`;
       const json = await this.fetch.fetchJSON(apiURL);
-      const doi = json.vor?.vorDoi as string | undefined;
+      const doi = cleanDOI(json.vor?.vorDoi);
       return doi ? [{ doi, title: "Published PDF" }] : [];
     } else {
       return [];
@@ -349,9 +365,9 @@ export class PaperFinder {
     const semanticAPI = "https://api.semanticscholar.org/graph/v1/paper";
     const semanticURL = `${semanticAPI}/ARXIV:${arXivID}?fields=externalIds`;
     const semanticJSON = await this.fetch.fetchJSON(semanticURL);
-    const doi = semanticJSON.externalIds?.DOI as string | undefined;
+    const doi = cleanDOI(semanticJSON.externalIds?.DOI);
     // Return nothing if the DOI is an arXiv DOI
-    return !doi || doi.toLowerCase()?.includes("arxiv")
+    return !doi || doi.toLowerCase().includes("arxiv")
       ? []
       : [{ doi, title: "Published PDF" }];
   }
@@ -436,8 +452,8 @@ export class PaperFinder {
    * nothing importable.
    */
   private resolveDBLPImport(info: DBLPHitInfo): PaperTarget | undefined {
-    const { doi } = info;
-    if (doi && !String(doi).toLowerCase().includes("arxiv")) {
+    const doi = cleanDOI(info.doi);
+    if (doi && !doi.toLowerCase().includes("arxiv")) {
       return { doi };
     }
     let url = info.ee || info.url;
@@ -577,7 +593,7 @@ export class PaperFinder {
   /** One candidate per Crossref work: definitive on an exact title, tentative on a fuzzy one. */
   private toCrossrefCandidate(work: CrossrefWork): PaperIdentifier | undefined {
     const title = work.title?.[0];
-    const doi = work.DOI;
+    const doi = cleanDOI(work.DOI);
     if (typeof title !== "string" || !doi) return undefined;
     return this.evaluateCandidate({
       source: "Crossref",

@@ -249,6 +249,77 @@ describe("paper-finder", function () {
       assert.deepEqual(await new PaperFinder(item, fetcher).relatedDOI(), []);
       assert.lengthOf(calls, 0);
     });
+
+    it("rejects placeholder published values from biorxiv and medrxiv", async function () {
+      const biorxiv = await createPreprintItem(
+        "https://www.biorxiv.org/content/10.1101/2022.07.22.501076v3",
+      );
+      const { fetcher: biorxivFetcher } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [
+            { published: "NA" },
+            { published: "N/A" },
+            { published: "" },
+          ],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(biorxiv, biorxivFetcher).relatedDOI(),
+        [],
+      );
+
+      const medrxiv = await createPreprintItem(
+        "https://www.medrxiv.org/content/10.1101/2022.12.16.520507v1",
+      );
+      const { fetcher: medrxivFetcher } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [{ published: "NA" }],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(medrxiv, medrxivFetcher).relatedDOI(),
+        [],
+      );
+    });
+
+    it("scans biorxiv collection versions newest-first for a valid DOI", async function () {
+      const item = await createPreprintItem(
+        "https://www.biorxiv.org/content/10.1101/2020.01.01.123456v2",
+      );
+      const { fetcher } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [
+            { published: "NA" },
+            { published: "10.1038/s41592-023-02026-3" },
+          ],
+        }),
+      });
+      assert.deepEqual(await new PaperFinder(item, fetcher).relatedDOI(), [
+        { doi: "10.1038/s41592-023-02026-3", title: "Published PDF" },
+      ]);
+    });
+
+    it("rejects non-DOI strings from arXiv data-doi and chemRxiv vorDoi", async function () {
+      const arxiv = await createPreprintItem("https://arxiv.org/abs/1234.5678");
+      const { fetcher: arxivFetcher } = createFetcher({
+        fetchText: async () => '<html data-doi="NA"></html>',
+      });
+      assert.deepEqual(
+        await new PaperFinder(arxiv, arxivFetcher).relatedDOI(),
+        [],
+      );
+
+      const chemrxiv = await createPreprintItem(
+        "https://chemrxiv.org/engage/chemrxiv/article-details/9f8e7d6c5b4a3",
+      );
+      const { fetcher: chemrxivFetcher } = createFetcher({
+        fetchJSON: async () => ({ vor: { vorDoi: "N/A" } }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(chemrxiv, chemrxivFetcher).relatedDOI(),
+        [],
+      );
+    });
   });
 
   describe("semanticScholar", function () {
@@ -893,6 +964,51 @@ describe("paper-finder", function () {
         pubmedIndex,
         "crossref runs after the earlier sources",
       );
+    });
+
+    it("falls through biorxiv published 'NA' to PubMed", async function () {
+      const title =
+        "Benchmarking long-read RNA-sequencing analysis tools using in silico mixtures";
+      const item = await createPreprintItem(
+        "https://www.biorxiv.org/content/10.1101/2022.07.22.501076v3",
+        { title },
+      );
+      const { fetcher, calls } = createFetcher({
+        fetchJSON: async (url) => {
+          if (url.includes("api.biorxiv.org")) {
+            return {
+              collection: [
+                { published: "NA" },
+                { published: "NA" },
+                { published: "NA" },
+              ],
+            };
+          }
+          if (url.includes("esearch")) {
+            return { esearchresult: { idlist: ["37783886"] } };
+          }
+          if (url.includes("esummary")) {
+            return {
+              result: {
+                "37783886": {
+                  title: `${title}.`,
+                  articleids: [
+                    { idtype: "doi", value: "10.1038/s41592-023-02026-3" },
+                  ],
+                },
+              },
+            };
+          }
+          return {};
+        },
+      });
+      const paper = await runFinder(new PaperFinder(item, fetcher));
+      assert.deepEqual(paper, {
+        doi: "10.1038/s41592-023-02026-3",
+        title: "Published PDF",
+      });
+      assert.isTrue(calls.some((c) => c.url.includes("api.biorxiv.org")));
+      assert.isTrue(calls.some((c) => c.url.includes("esearch.fcgi")));
     });
   });
 
