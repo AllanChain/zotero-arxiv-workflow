@@ -598,6 +598,10 @@ describe("paper-finder", function () {
       ]);
       assert.lengthOf(calls, 2);
       assert.match(calls[0].url, /esearch\.fcgi/);
+      assert.equal(
+        new URL(calls[0].url).searchParams.get("term"),
+        "(Attention Is All You Need) NOT preprint[pt]",
+      );
       assert.match(calls[1].url, /esummary\.fcgi\?db=pubmed&id=12345/);
     });
 

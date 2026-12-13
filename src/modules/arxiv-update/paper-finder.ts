@@ -516,7 +516,10 @@ export class PaperFinder {
   async pubMed(): Promise<PaperIdentifier[]> {
     const pubMedSearchAPI =
       "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed";
-    const pubMedSearchURL = `${pubMedSearchAPI}&term=${encodeURIComponent(this.title)}&retmode=json`;
+    // Exclude preprints (NIH Preprint Pilot) so PubMed only returns
+    // published records.
+    const term = `(${this.title}) NOT preprint[pt]`;
+    const pubMedSearchURL = `${pubMedSearchAPI}&term=${encodeURIComponent(term)}&retmode=json`;
     const searchJson = await this.fetch.fetchJSON<{
       esearchresult?: { idlist?: string[] };
     }>(pubMedSearchURL);
