@@ -31,12 +31,18 @@ export function resetUpdateSourcePrefs() {
 /** A preprint item whose URL points at a known preprint server. */
 export async function createPreprintItem(
   url = "https://arxiv.org/abs/1234.5678",
-  options: { title?: string; authorLastName?: string; date?: string } = {},
+  options: {
+    title?: string;
+    authorLastName?: string;
+    date?: string;
+    doi?: string;
+  } = {},
 ) {
   const item = new Zotero.Item("preprint");
   item.setField("title", options.title ?? "Test paper");
   item.setField("url", url);
   if (options.date) item.setField("date", options.date);
+  if (options.doi) item.setField("DOI", options.doi);
   await item.saveTx();
   if (options.authorLastName) {
     item.setCreator(0, {

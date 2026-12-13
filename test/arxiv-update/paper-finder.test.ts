@@ -1,6 +1,7 @@
 import { assert } from "chai";
 import {
   PaperFinder,
+  extractBioMedRxivDOI,
   extractOnlineVersion,
   extractPDFVersion,
   isKnownPreprintURL,
@@ -110,6 +111,95 @@ describe("paper-finder", function () {
     it("rejects empty and malformed URLs without throwing", function () {
       assert.isFalse(isKnownPreprintURL(""));
       assert.isFalse(isKnownPreprintURL("not a url"));
+    });
+  });
+
+  describe("extractBioMedRxivDOI", function () {
+    it("extracts versioned DOIs from content paths", function () {
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/2020.01.01.123456v1",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/001234v1",
+        ),
+        "10.1101/001234",
+      );
+    });
+
+    it("extracts versionless DOIs from content and lookup paths", function () {
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/2020.01.01.123456",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "http://biorxiv.org/lookup/doi/10.1101/2020.01.01.123456",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+    });
+
+    it("supports openRxiv 10.64898 DOIs", function () {
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://biorxiv.org/lookup/doi/10.64898/2026.01.01.123456",
+        ),
+        "10.64898/2026.01.01.123456",
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.64898/2026.01.01.123456v2",
+        ),
+        "10.64898/2026.01.01.123456",
+      );
+    });
+
+    it("handles view suffixes, trailing slashes, and query parameters", function () {
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/2020.01.01.123456v1.abstract",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/2020.01.01.123456v1.full.pdf",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/2020.01.01.123456v1.full.pdf+html",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/10.1101/2020.01.01.123456/?rss=1",
+        ),
+        "10.1101/2020.01.01.123456",
+      );
+    });
+
+    it("falls back to the item DOI field when the URL has no embedded DOI", function () {
+      assert.isUndefined(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/early/2018/05/01/123456",
+        ),
+      );
+      assert.equal(
+        extractBioMedRxivDOI(
+          "https://www.biorxiv.org/content/early/2018/05/01/123456",
+          "10.1101/123456v1",
+        ),
+        "10.1101/123456",
+      );
     });
   });
 
@@ -285,13 +375,76 @@ describe("paper-finder", function () {
       ]);
     });
 
-    it("returns an empty list for a biorxiv URL without a version suffix", async function () {
-      const item = await createPreprintItem(
+    it("queries the API for versionless biorxiv and medrxiv URLs", async function () {
+      const lookupItem = await createPreprintItem(
+        "http://biorxiv.org/lookup/doi/10.1101/2020.01.01.123456",
+      );
+      const { fetcher: lookupFetcher, calls: lookupCalls } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [{ published: "10.1101/2020.01.01.123456" }],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(lookupItem, lookupFetcher).relatedDOI(),
+        [{ doi: "10.1101/2020.01.01.123456", title: "Published PDF" }],
+      );
+      assert.deepEqual(lookupCalls, [
+        {
+          type: "json",
+          url: "https://api.biorxiv.org/details/biorxiv/10.1101/2020.01.01.123456",
+        },
+      ]);
+
+      const contentItem = await createPreprintItem(
         "https://www.biorxiv.org/content/10.1101/2020.01.01.123456",
       );
-      const { fetcher, calls } = createFetcher();
-      assert.deepEqual(await new PaperFinder(item, fetcher).relatedDOI(), []);
-      assert.lengthOf(calls, 0);
+      const { fetcher: contentFetcher, calls: contentCalls } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [{ published: "10.1101/2020.01.01.123456" }],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(contentItem, contentFetcher).relatedDOI(),
+        [{ doi: "10.1101/2020.01.01.123456", title: "Published PDF" }],
+      );
+      assert.deepEqual(contentCalls, [
+        {
+          type: "json",
+          url: "https://api.biorxiv.org/details/biorxiv/10.1101/2020.01.01.123456",
+        },
+      ]);
+    });
+
+    it("falls back to the item DOI for legacy biorxiv URLs without an embedded DOI", async function () {
+      const withDOI = await createPreprintItem(
+        "https://www.biorxiv.org/content/early/2018/05/01/123456",
+        { doi: "10.1101/123456" },
+      );
+      const { fetcher: doiFetcher, calls: doiCalls } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [{ published: "10.1000/published" }],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(withDOI, doiFetcher).relatedDOI(),
+        [{ doi: "10.1000/published", title: "Published PDF" }],
+      );
+      assert.deepEqual(doiCalls, [
+        {
+          type: "json",
+          url: "https://api.biorxiv.org/details/biorxiv/10.1101/123456",
+        },
+      ]);
+
+      const withoutDOI = await createPreprintItem(
+        "https://www.biorxiv.org/content/early/2018/05/01/123456",
+      );
+      const { fetcher: emptyFetcher, calls: emptyCalls } = createFetcher();
+      assert.deepEqual(
+        await new PaperFinder(withoutDOI, emptyFetcher).relatedDOI(),
+        [],
+      );
+      assert.lengthOf(emptyCalls, 0);
     });
 
     it("uses the chemrxiv public API for chemrxiv preprints", async function () {

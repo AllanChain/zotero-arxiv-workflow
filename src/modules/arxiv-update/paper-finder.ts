@@ -1,5 +1,5 @@
 import { getPref } from "../../utils/prefs";
-import { safeHost } from "../../utils/url";
+import { safeHost, safeURL } from "../../utils/url";
 import type { Fetcher } from "./fetcher";
 import {
   evaluateTitlePair,
@@ -168,6 +168,26 @@ function cleanDOI(raw: unknown): string | undefined {
   return Zotero.Utilities.cleanDOI(raw) ?? undefined;
 }
 
+/**
+ * Extract the versionless DOI from a bioRxiv/medRxiv URL (supporting both
+ * legacy `10.1101` and openRxiv `10.64898` prefixes, versioned or versionless
+ * `content/` and `lookup/doi/` paths, and view suffixes like `.abstract` or
+ * `.full.pdf+html`), falling back to the item's DOI field when the URL has no
+ * embedded DOI (e.g. legacy `/content/early/...` links).
+ */
+export function extractBioMedRxivDOI(
+  url: string,
+  itemDOI?: string,
+): string | undefined {
+  const pathname = safeURL(url)?.pathname;
+  const fromURL = pathname?.match(
+    /\/(?<doi>10\.\d{4,9}\/\d+(?:\.\d+)*)(?:v\d+)?(?:\.[a-z+]+)*\/?$/i,
+  )?.groups?.doi;
+  if (fromURL) return fromURL;
+  const cleaned = cleanDOI(itemDOI);
+  return cleaned?.replace(/v\d+$/i, "");
+}
+
 function pubmedDOI(info: PubMedPaper): string | undefined {
   for (const idInfo of info.articleids ?? []) {
     if (idInfo.idtype === "doi") {
@@ -203,6 +223,7 @@ export class PaperFinder {
   // Snapshots of the preprint, read once at construction: a finder lives for
   // one update task and must judge every source against the same fields.
   private readonly preprintServer: PreprintServer;
+  private readonly preprintDOI: string | undefined;
   private readonly firstAuthor: string | undefined;
   private readonly preprintYear: string;
 
@@ -218,6 +239,7 @@ export class PaperFinder {
       throw new Error(`${this.preprintURL} is not a valid preprint server URL`);
     }
     this.preprintServer = server;
+    this.preprintDOI = cleanDOI(preprintItem.getField("DOI"));
     this.firstAuthor = preprintItem.getCreators()[0]?.lastName;
     this.preprintYear = preprintItem.getField("year");
   }
@@ -329,10 +351,12 @@ export class PaperFinder {
       const doi = cleanDOI(doiMatch?.groups?.doi);
       return doi ? [{ doi, title: "Published PDF" }] : [];
     } else if (server === "biorxiv" || server === "medrxiv") {
-      const arxivID = this.preprintURL.match(/\/(?<arxivID>[\d./]+)v\d+$/)
-        ?.groups?.arxivID;
-      if (!arxivID) return [];
-      const apiURL = `https://api.${server}.org/details/${server}/${arxivID}`;
+      const preprintDOI = extractBioMedRxivDOI(
+        this.preprintURL,
+        this.preprintDOI,
+      );
+      if (!preprintDOI) return [];
+      const apiURL = `https://api.${server}.org/details/${server}/${preprintDOI}`;
       const json = await this.fetch.fetchJSON<{
         collection?: Array<{ published?: unknown }>;
       }>(apiURL);
