@@ -1,10 +1,12 @@
+import { diffChars } from "diff";
+
 /**
  * Pure helpers for fuzzy title matching against bibliographic databases
- * (DBLP, PubMed). Keep this module free of Zotero/plugin dependencies so the
- * matching logic can be unit-tested in isolation.
+ * (DBLP, PubMed, Crossref). Keep this module free of Zotero/plugin
+ * dependencies so the matching logic can be unit-tested in isolation.
  */
 
-export const FUZZY_TITLE_THRESHOLD = 0.8;
+export const FUZZY_TITLE_THRESHOLD = 0.75;
 
 const HTML_ENTITIES: Record<string, string> = {
   "&amp;": "&",
@@ -30,25 +32,27 @@ export function normalizeTitle(title: string): string {
   );
 }
 
-function titleTokens(title: string): string[] {
+function sortedNormalizedTitle(title: string): string {
   const normalized = normalizeTitle(title);
-  return normalized === "" ? [] : normalized.split(" ");
+  return normalized === "" ? "" : normalized.split(" ").sort().join(" ");
 }
 
 /**
- * Sørensen–Dice coefficient over the normalized token sets.
- * 1 means identical token sets, 0 means disjoint sets.
+ * Token-sorted character LCS similarity ratio (`2 * common / (lenA + lenB)`),
+ * equivalent to RapidFuzz/fuzzball `token_sort_ratio` normalized to `[0, 1]`.
+ * Order-insensitive across clauses while remaining resilient to spelling and
+ * morphological variants.
  */
-export function diceSimilarity(base: string, candidate: string): number {
-  const tokensA = new Set(titleTokens(base));
-  const tokensB = new Set(titleTokens(candidate));
-  if (tokensA.size === 0 && tokensB.size === 0) return 1;
-  if (tokensA.size === 0 || tokensB.size === 0) return 0;
-  let intersection = 0;
-  for (const token of tokensA) {
-    if (tokensB.has(token)) intersection += 1;
+export function titleSimilarity(base: string, candidate: string): number {
+  const a = sortedNormalizedTitle(base);
+  const b = sortedNormalizedTitle(candidate);
+  if (a === "" && b === "") return 1;
+  if (a === "" || b === "") return 0;
+  let common = 0;
+  for (const part of diffChars(a, b)) {
+    if (!part.added && !part.removed) common += part.value.length;
   }
-  return (2 * intersection) / (tokensA.size + tokensB.size);
+  return (2 * common) / (a.length + b.length);
 }
 
 /** Normalize an author string into lowercase word tokens, dropping numbers. */
@@ -123,7 +127,7 @@ export function evaluateTitlePair(
   const candidateNorm = normalizeTitle(candidate);
   if (!baseNorm || !candidateNorm) return { kind: "reject", score: 0 };
   if (baseNorm === candidateNorm) return { kind: "exact", score: 1 };
-  const score = diceSimilarity(baseNorm, candidateNorm);
+  const score = titleSimilarity(baseNorm, candidateNorm);
   return score >= FUZZY_TITLE_THRESHOLD
     ? { kind: "fuzzy", score }
     : { kind: "reject", score };

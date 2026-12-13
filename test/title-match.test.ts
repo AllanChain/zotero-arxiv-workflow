@@ -1,11 +1,11 @@
 import { assert } from "chai";
 import {
-  diceSimilarity,
   evaluateTitlePair,
   extractYear,
   firstAuthorSurnameMatches,
   FUZZY_TITLE_THRESHOLD,
   normalizeTitle,
+  titleSimilarity,
   yearGatePasses,
 } from "@/utils/title-match";
 
@@ -35,26 +35,67 @@ describe("title-match", function () {
     });
   });
 
-  describe("diceSimilarity", function () {
+  describe("titleSimilarity", function () {
     it("returns 1 for identical titles", function () {
-      assert.equal(diceSimilarity("A B C", "A B C"), 1);
+      assert.equal(titleSimilarity("A B C", "A B C"), 1);
     });
 
-    it("returns 0 for disjoint titles", function () {
-      assert.equal(diceSimilarity("Alpha Beta", "Gamma Delta"), 0);
+    it("returns 0 for character-disjoint titles and low scores for unrelated titles", function () {
+      assert.equal(titleSimilarity("abc", "xyz"), 0);
+      assert.isBelow(
+        titleSimilarity("Alpha Beta", "Gamma Delta"),
+        FUZZY_TITLE_THRESHOLD,
+      );
     });
 
-    it("is order-insensitive (token sets)", function () {
-      assert.equal(diceSimilarity("A B C", "C B A"), 1);
+    it("is order-insensitive across tokens and reordered clauses", function () {
+      assert.equal(titleSimilarity("A B C", "C B A"), 1);
+      assert.equal(
+        titleSimilarity(
+          "Attention Is All You Need: A Transformer Architecture",
+          "A Transformer Architecture: Attention Is All You Need",
+        ),
+        1,
+      );
     });
 
     it("penalizes added words proportionally", function () {
-      assert.equal(diceSimilarity("A B C", "A B C D E"), 0.75);
+      assert.equal(titleSimilarity("A B C", "A B C D E"), 10 / 14);
+      assert.isBelow(
+        titleSimilarity("A B C", "A B C D E"),
+        FUZZY_TITLE_THRESHOLD,
+      );
     });
 
     it("scores the SOAP pair above the fuzzy threshold", function () {
-      const score = diceSimilarity(SOAP_ARXIV, SOAP_DBLP);
+      const score = titleSimilarity(SOAP_ARXIV, SOAP_DBLP);
       assert.isAtLeast(score, FUZZY_TITLE_THRESHOLD);
+    });
+
+    it("handles US/UK spelling and plural variants", function () {
+      assert.isAtLeast(
+        titleSimilarity(
+          "Modeling Tumor Behavior in Mice",
+          "Modelling Tumour Behaviours in Mice",
+        ),
+        FUZZY_TITLE_THRESHOLD,
+      );
+    });
+
+    it("matches the bioRxiv-to-Nature title rewrite above threshold while rejecting the conference abstract", function () {
+      const base =
+        "Chromatin Remodeling Drives Immune-Fibroblast Crosstalk in Heart Failure Pathogenesis";
+      const nature =
+        "Chromatin remodelling drives immune cell–fibroblast communication in heart failure";
+      const abstract =
+        "Abstract 4141686: Chromatin Remodeling Drives Immune-Fibroblast Cell Communication in Heart Failure";
+
+      const natureScore = titleSimilarity(base, nature);
+      const abstractScore = titleSimilarity(base, abstract);
+
+      assert.isAtLeast(natureScore, FUZZY_TITLE_THRESHOLD);
+      assert.isBelow(abstractScore, FUZZY_TITLE_THRESHOLD);
+      assert.isAbove(natureScore, abstractScore);
     });
   });
 
@@ -148,7 +189,7 @@ describe("title-match", function () {
     });
 
     it("classifies the threshold boundary as fuzzy", function () {
-      const result = evaluateTitlePair("A B C D E", "A B C D F");
+      const result = evaluateTitlePair("aa bb cc", "aa bb dd");
       assert.equal(result.score, FUZZY_TITLE_THRESHOLD);
       assert.equal(result.kind, "fuzzy");
     });
