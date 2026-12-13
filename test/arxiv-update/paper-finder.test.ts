@@ -47,11 +47,27 @@ describe("paper-finder", function () {
   });
 
   describe("isKnownPreprintURL", function () {
-    it("accepts all known preprint servers", function () {
+    it("accepts bare and www hosts for all known preprint servers", function () {
       assert.isTrue(isKnownPreprintURL("https://arxiv.org/abs/1234.5678"));
+      assert.isTrue(isKnownPreprintURL("https://www.arxiv.org/abs/1234.5678"));
+      assert.isTrue(
+        isKnownPreprintURL(
+          "https://biorxiv.org/content/10.1101/2020.01.01.1v1",
+        ),
+      );
       assert.isTrue(
         isKnownPreprintURL(
           "https://www.biorxiv.org/content/10.1101/2020.01.01.1v1",
+        ),
+      );
+      assert.isTrue(
+        isKnownPreprintURL(
+          "https://WWW.BioRxiv.org/content/10.1101/2020.01.01.1v1",
+        ),
+      );
+      assert.isTrue(
+        isKnownPreprintURL(
+          "https://medrxiv.org/content/10.1101/2020.01.01.1v1",
         ),
       );
       assert.isTrue(
@@ -65,12 +81,30 @@ describe("paper-finder", function () {
         ),
       );
       assert.isTrue(
+        isKnownPreprintURL(
+          "https://www.chemrxiv.org/engage/chemrxiv/article-details/9f8e7d6c5b4a3",
+        ),
+      );
+      assert.isTrue(
         isKnownPreprintURL("https://osf.io/preprints/psyarxiv/abc"),
+      );
+      assert.isTrue(
+        isKnownPreprintURL("https://www.osf.io/preprints/psyarxiv/abc"),
       );
     });
 
-    it("rejects unknown hosts", function () {
+    it("rejects unknown hosts and non-www subdomains", function () {
       assert.isFalse(isKnownPreprintURL("https://example.com/paper"));
+      assert.isFalse(
+        isKnownPreprintURL(
+          "https://api.biorxiv.org/details/biorxiv/10.1101/2020.01.01.1",
+        ),
+      );
+      assert.isFalse(
+        isKnownPreprintURL(
+          "https://www.www.biorxiv.org/content/10.1101/2020.01.01.1v1",
+        ),
+      );
     });
 
     it("rejects empty and malformed URLs without throwing", function () {
@@ -204,6 +238,46 @@ describe("paper-finder", function () {
         { doi: "10.1101/2020.01.02.123456", title: "Published PDF" },
       ]);
       assert.deepEqual(calls, [
+        {
+          type: "json",
+          url: "https://api.medrxiv.org/details/medrxiv/10.1101/2020.01.02.123456",
+        },
+      ]);
+    });
+
+    it("queries the biorxiv and medrxiv APIs for bare hosts without www.", async function () {
+      const biorxiv = await createPreprintItem(
+        "https://biorxiv.org/content/10.1101/2020.01.01.123456v1",
+      );
+      const { fetcher: biorxivFetcher, calls: biorxivCalls } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [{ published: "10.1101/2020.01.01.123456" }],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(biorxiv, biorxivFetcher).relatedDOI(),
+        [{ doi: "10.1101/2020.01.01.123456", title: "Published PDF" }],
+      );
+      assert.deepEqual(biorxivCalls, [
+        {
+          type: "json",
+          url: "https://api.biorxiv.org/details/biorxiv/10.1101/2020.01.01.123456",
+        },
+      ]);
+
+      const medrxiv = await createPreprintItem(
+        "https://medrxiv.org/content/10.1101/2020.01.02.123456v1",
+      );
+      const { fetcher: medrxivFetcher, calls: medrxivCalls } = createFetcher({
+        fetchJSON: async () => ({
+          collection: [{ published: "10.1101/2020.01.02.123456" }],
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(medrxiv, medrxivFetcher).relatedDOI(),
+        [{ doi: "10.1101/2020.01.02.123456", title: "Published PDF" }],
+      );
+      assert.deepEqual(medrxivCalls, [
         {
           type: "json",
           url: "https://api.medrxiv.org/details/medrxiv/10.1101/2020.01.02.123456",

@@ -24,21 +24,29 @@ import {
  */
 export type SourceReporter = (check: SourceCheck) => void;
 
-export const KNOWN_PREPRINT_SERVERS = {
-  arxiv: "arxiv.org",
-  biorxiv: "www.biorxiv.org",
-  medrxiv: "www.medrxiv.org",
-  chemrxiv: "chemrxiv.org",
-  psyarxiv: "osf.io",
-};
+export type PreprintServer =
+  "arxiv" | "biorxiv" | "medrxiv" | "chemrxiv" | "psyarxiv";
 
-export function isKnownPreprintURL(url: string): boolean {
-  const urlHost = safeHost(url);
-  return urlHost !== undefined && isKnownPreprintHost(urlHost);
+const HOST_TO_PREPRINT_SERVER: ReadonlyMap<string, PreprintServer> = new Map([
+  ["arxiv.org", "arxiv"],
+  ["biorxiv.org", "biorxiv"],
+  ["medrxiv.org", "medrxiv"],
+  ["chemrxiv.org", "chemrxiv"],
+  ["osf.io", "psyarxiv"],
+]);
+
+/**
+ * Identify the preprint server for a URL, treating an optional leading `www.`
+ * as equivalent to the bare apex host.
+ */
+export function preprintServerForURL(url: string): PreprintServer | undefined {
+  const host = safeHost(url);
+  if (!host) return undefined;
+  return HOST_TO_PREPRINT_SERVER.get(host.replace(/^www\./, ""));
 }
 
-function isKnownPreprintHost(host: string): boolean {
-  return Object.values(KNOWN_PREPRINT_SERVERS).includes(host);
+export function isKnownPreprintURL(url: string): boolean {
+  return preprintServerForURL(url) !== undefined;
 }
 
 // Extract the arXiv version (e.g. 3 from "arXiv:1234.5678v3", 2 from the
@@ -194,7 +202,7 @@ export class PaperFinder {
   item: Zotero.Item;
   // Snapshots of the preprint, read once at construction: a finder lives for
   // one update task and must judge every source against the same fields.
-  private readonly preprintHost: string;
+  private readonly preprintServer: PreprintServer;
   private readonly firstAuthor: string | undefined;
   private readonly preprintYear: string;
 
@@ -205,11 +213,11 @@ export class PaperFinder {
     this.item = preprintItem;
     this.preprintURL = preprintItem.getField("url");
     this.title = preprintItem.getDisplayTitle();
-    const host = safeHost(this.preprintURL);
-    if (!host || !isKnownPreprintHost(host)) {
+    const server = preprintServerForURL(this.preprintURL);
+    if (!server) {
       throw new Error(`${this.preprintURL} is not a valid preprint server URL`);
     }
-    this.preprintHost = host;
+    this.preprintServer = server;
     this.firstAuthor = preprintItem.getCreators()[0]?.lastName;
     this.preprintYear = preprintItem.getField("year");
   }
@@ -314,23 +322,17 @@ export class PaperFinder {
   }
 
   async relatedDOI(): Promise<PaperIdentifier[]> {
-    const urlHost = this.preprintHost;
-    if (urlHost === KNOWN_PREPRINT_SERVERS.arxiv) {
+    const server = this.preprintServer;
+    if (server === "arxiv") {
       const htmlContent = await this.fetch.fetchText(this.preprintURL);
       const doiMatch = htmlContent.match(/data-doi="(?<doi>.*?)"/);
       const doi = cleanDOI(doiMatch?.groups?.doi);
       return doi ? [{ doi, title: "Published PDF" }] : [];
-    } else if (
-      urlHost === KNOWN_PREPRINT_SERVERS.biorxiv ||
-      urlHost === KNOWN_PREPRINT_SERVERS.medrxiv
-    ) {
+    } else if (server === "biorxiv" || server === "medrxiv") {
       const arxivID = this.preprintURL.match(/\/(?<arxivID>[\d./]+)v\d+$/)
         ?.groups?.arxivID;
       if (!arxivID) return [];
-      const apiURL =
-        urlHost === KNOWN_PREPRINT_SERVERS.biorxiv
-          ? `https://api.biorxiv.org/details/biorxiv/${arxivID}`
-          : `https://api.medrxiv.org/details/medrxiv/${arxivID}`;
+      const apiURL = `https://api.${server}.org/details/${server}/${arxivID}`;
       const json = await this.fetch.fetchJSON<{
         collection?: Array<{ published?: unknown }>;
       }>(apiURL);
@@ -341,7 +343,7 @@ export class PaperFinder {
         if (doi) break;
       }
       return doi ? [{ doi, title: "Published PDF" }] : [];
-    } else if (urlHost === KNOWN_PREPRINT_SERVERS.chemrxiv) {
+    } else if (server === "chemrxiv") {
       const arxivID = this.preprintURL.match(/\/(?<arxivID>[\da-f]+)$/)?.groups
         ?.arxivID;
       if (!arxivID) return [];
@@ -356,7 +358,7 @@ export class PaperFinder {
 
   async semanticScholar(): Promise<PaperIdentifier[]> {
     // Currently, only searching arXiv paper on semanticScholar is supported
-    if (this.preprintHost !== KNOWN_PREPRINT_SERVERS.arxiv) return [];
+    if (this.preprintServer !== "arxiv") return [];
     const idMatch = this.preprintURL.match(/\/(?<arxiv>[^/]+)$/);
     if (idMatch?.groups?.arxiv === undefined) {
       return [];
@@ -422,7 +424,7 @@ export class PaperFinder {
 
   async dblp(): Promise<PaperIdentifier[]> {
     // Well, CS guys won't use preprint servers other than arXiv
-    if (this.preprintHost !== KNOWN_PREPRINT_SERVERS.arxiv) return [];
+    if (this.preprintServer !== "arxiv") return [];
     const dblpAPI = "https://dblp.org/search/publ/api";
     // DBLP sends at most 100 hits per query, ordered by year descending.
     // A title-only query for a popular paper can match hundreds of records
@@ -613,7 +615,7 @@ export class PaperFinder {
   }
 
   async arXivPDF(): Promise<PaperIdentifier | undefined> {
-    if (this.preprintHost !== KNOWN_PREPRINT_SERVERS.arxiv) return undefined;
+    if (this.preprintServer !== "arxiv") return undefined;
     // Having a local PDF does not mean we can extract version from it.
     // We skip updating if we fail to extract version, but we will try to
     // download a version if there is no local PDF.
