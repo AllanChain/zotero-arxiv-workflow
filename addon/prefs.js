@@ -4,6 +4,7 @@ pref("__prefsPrefix__.features.arXivUpdate", true);
 pref("__prefsPrefix__.features.preferPDF", true);
 pref("__prefsPrefix__.features.updatePDF", true);
 pref("__prefsPrefix__.updateSource.doi", true);
+pref("__prefsPrefix__.updateSource.openAlex", true);
 pref("__prefsPrefix__.updateSource.semanticScholar", true);
 pref("__prefsPrefix__.updateSource.semanticScholar.apiKey", "");
 pref("__prefsPrefix__.updateSource.dblp", true);

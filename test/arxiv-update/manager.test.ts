@@ -7,7 +7,7 @@ import {
   UpdateManager,
 } from "@/modules/arxiv-update/manager";
 import { UpdateDialog } from "@/modules/arxiv-update/update-dialog";
-import type { PaperIdentifier } from "@/types";
+import { SOURCE_KEYS, type PaperIdentifier } from "@/types";
 import { getString } from "@/utils/locale";
 import { clearLibrary, getPlugin, setPluginPref } from "@test/helpers";
 import {
@@ -166,7 +166,7 @@ describe("update-manager", function () {
     // paper-finder's; here we only assert every check reaches the row and
     // every source resolves to a terminal outcome.
     const sources = Object.values(row.sources ?? {});
-    assert.lengthOf(sources, 6);
+    assert.lengthOf(sources, SOURCE_KEYS.length);
     assert.isTrue(sources.every((source) => source.outcome === "empty"));
     // A clean miss is not a failure, so the row keeps its bare "No update".
     assert.isUndefined(row.message);
@@ -448,7 +448,7 @@ describe("update-manager", function () {
       // entries: arXiv is added once and its running check is replaced by the
       // found check, not duplicated.
       const resumesSources = Object.values(row?.sources ?? {});
-      assert.lengthOf(resumesSources, 6);
+      assert.lengthOf(resumesSources, SOURCE_KEYS.length);
       assert.equal(row?.sources?.arXivPDF?.outcome, "found");
     });
 

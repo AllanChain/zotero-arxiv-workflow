@@ -549,6 +549,185 @@ describe("paper-finder", function () {
     });
   });
 
+  describe("openAlex", function () {
+    it("resolves the published DOI for a bioRxiv lookup URL", async function () {
+      const item = await createPreprintItem(
+        "http://biorxiv.org/lookup/doi/10.1101/2023.01.06.522937",
+      );
+      const { fetcher, calls } = createFetcher({
+        fetchJSON: async () => ({
+          doi: "https://doi.org/10.1038/s41586-024-08085-6",
+          type: "article",
+        }),
+      });
+      const papers = await new PaperFinder(item, fetcher).openAlex();
+      assert.deepEqual(papers, [
+        { doi: "10.1038/s41586-024-08085-6", title: "Published PDF" },
+      ]);
+      assert.deepEqual(calls, [
+        {
+          type: "json",
+          url: "https://api.openalex.org/works/https://doi.org/10.1101/2023.01.06.522937?select=doi,type",
+        },
+      ]);
+    });
+
+    it("resolves published DOIs for modern and old-style arXiv URLs", async function () {
+      const modern = await createPreprintItem(
+        "https://arxiv.org/abs/1810.04805v2",
+      );
+      const { fetcher: modernFetcher, calls: modernCalls } = createFetcher({
+        fetchJSON: async () => ({
+          doi: "https://doi.org/10.18653/v1/n19-1423",
+          type: "conference-paper",
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(modern, modernFetcher).openAlex(),
+        [{ doi: "10.18653/v1/n19-1423", title: "Published PDF" }],
+      );
+      assert.deepEqual(modernCalls, [
+        {
+          type: "json",
+          url: "https://api.openalex.org/works/https://doi.org/10.48550/arXiv.1810.04805?select=doi,type",
+        },
+      ]);
+
+      const oldStyle = await createPreprintItem(
+        "https://arxiv.org/abs/hep-th/9711200v3",
+      );
+      const { fetcher: oldFetcher, calls: oldCalls } = createFetcher({
+        fetchJSON: async () => ({
+          doi: "https://doi.org/10.1023/a:1026654312961",
+          type: "article",
+        }),
+      });
+      assert.deepEqual(await new PaperFinder(oldStyle, oldFetcher).openAlex(), [
+        { doi: "10.1023/a:1026654312961", title: "Published PDF" },
+      ]);
+      assert.deepEqual(oldCalls, [
+        {
+          type: "json",
+          url: "https://api.openalex.org/works/https://doi.org/10.48550/arXiv.hep-th/9711200?select=doi,type",
+        },
+      ]);
+    });
+
+    it("uses the item DOI for chemRxiv and PsyArXiv, and skips when missing", async function () {
+      const chemrxiv = await createPreprintItem(
+        "https://chemrxiv.org/engage/chemrxiv/article-details/9f8e7d6c5b4a3",
+        { doi: "10.26434/chemrxiv-2023-abc" },
+      );
+      const { fetcher, calls } = createFetcher({
+        fetchJSON: async () => ({
+          doi: "https://doi.org/10.1021/jacs.3c00001",
+          type: "article",
+        }),
+      });
+      assert.deepEqual(await new PaperFinder(chemrxiv, fetcher).openAlex(), [
+        { doi: "10.1021/jacs.3c00001", title: "Published PDF" },
+      ]);
+      assert.deepEqual(calls, [
+        {
+          type: "json",
+          url: "https://api.openalex.org/works/https://doi.org/10.26434/chemrxiv-2023-abc?select=doi,type",
+        },
+      ]);
+
+      const psyarxivNoDOI = await createPreprintItem(
+        "https://osf.io/preprints/psyarxiv/abc",
+      );
+      const { fetcher: emptyFetcher, calls: emptyCalls } = createFetcher();
+      assert.deepEqual(
+        await new PaperFinder(psyarxivNoDOI, emptyFetcher).openAlex(),
+        [],
+      );
+      assert.lengthOf(emptyCalls, 0);
+    });
+
+    it("ignores non-published work types like preprint, dataset, and erratum", async function () {
+      const item = await createPreprintItem(
+        "https://www.biorxiv.org/content/10.1101/2023.01.06.522937v1",
+      );
+      for (const type of ["preprint", "dataset", "erratum"]) {
+        const { fetcher } = createFetcher({
+          fetchJSON: async () => ({
+            doi: "https://doi.org/10.1038/s41586-024-08085-6",
+            type,
+          }),
+        });
+        assert.deepEqual(
+          await new PaperFinder(item, fetcher).openAlex(),
+          [],
+          `type ${type} should be ignored`,
+        );
+      }
+    });
+
+    it("ignores the preprint DOI itself and any arXiv DOI", async function () {
+      const arxiv = await createPreprintItem(
+        "https://arxiv.org/abs/2106.09685",
+      );
+      const { fetcher: selfFetcher } = createFetcher({
+        fetchJSON: async () => ({
+          doi: "https://doi.org/10.48550/arxiv.2106.09685",
+          type: "conference-paper",
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(arxiv, selfFetcher).openAlex(),
+        [],
+      );
+
+      const biorxiv = await createPreprintItem(
+        "https://www.biorxiv.org/content/10.1101/2023.01.06.522937v1",
+      );
+      const { fetcher: bioFetcher } = createFetcher({
+        fetchJSON: async () => ({
+          doi: "https://doi.org/10.1101/2023.01.06.522937",
+          type: "article",
+        }),
+      });
+      assert.deepEqual(
+        await new PaperFinder(biorxiv, bioFetcher).openAlex(),
+        [],
+      );
+    });
+
+    it("treats HTTP 404 as empty and rethrows other errors", async function () {
+      const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
+      const { fetcher: status404 } = createFetcher({
+        fetchJSON: async () => {
+          throw Object.assign(new Error("HTTP 404"), { status: 404 });
+        },
+      });
+      assert.deepEqual(await new PaperFinder(item, status404).openAlex(), []);
+
+      const { fetcher: xhr404 } = createFetcher({
+        fetchJSON: async () => {
+          throw Object.assign(new Error("Unexpected status 404"), {
+            xmlhttp: { status: 404 },
+          });
+        },
+      });
+      assert.deepEqual(await new PaperFinder(item, xhr404).openAlex(), []);
+
+      const { fetcher: status500 } = createFetcher({
+        fetchJSON: async () => {
+          throw Object.assign(new Error("HTTP 500"), { status: 500 });
+        },
+      });
+      let caught: unknown;
+      try {
+        await new PaperFinder(item, status500).openAlex();
+      } catch (e) {
+        caught = e;
+      }
+      assert.instanceOf(caught, Error);
+      assert.match((caught as Error).message, /HTTP 500/);
+    });
+  });
+
   describe("semanticScholar", function () {
     it("resolves the DOI from Semantic Scholar externalIds", async function () {
       const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
@@ -1091,13 +1270,15 @@ describe("paper-finder", function () {
         doi: "10.1000/published",
         title: "Published PDF",
       });
-      assert.lengthOf(calls, 2);
+      assert.lengthOf(calls, 3);
       assert.equal(calls[0].type, "text");
-      assert.match(calls[1].url, /semanticscholar/);
+      assert.match(calls[1].url, /api\.openalex\.org/);
+      assert.match(calls[2].url, /semanticscholar/);
     });
 
     it("respects disabled sources via prefs", async function () {
       setPluginPref("updateSource.doi", false);
+      setPluginPref("updateSource.openAlex", false);
       setPluginPref("updateSource.semanticScholar", false);
       setPluginPref("updateSource.dblp", true);
       setPluginPref("updateSource.pubmed", false);
@@ -1155,7 +1336,7 @@ describe("paper-finder", function () {
       assert.isUndefined(await runFinder(new PaperFinder(item, fetcher)));
       assert.deepEqual(
         calls.map((c) => c.type),
-        ["text", "json", "json", "json", "json", "text"],
+        ["text", "json", "json", "json", "json", "json", "text"],
       );
     });
 
@@ -1240,6 +1421,39 @@ describe("paper-finder", function () {
       });
       assert.isTrue(calls.some((c) => c.url.includes("api.biorxiv.org")));
       assert.isTrue(calls.some((c) => c.url.includes("esearch.fcgi")));
+    });
+
+    it("falls through biorxiv published 'NA' to OpenAlex before PubMed/Crossref", async function () {
+      const item = await createPreprintItem(
+        "http://biorxiv.org/lookup/doi/10.1101/2023.01.06.522937",
+        {
+          title:
+            "Chromatin Remodeling Drives Immune-Fibroblast Crosstalk in Heart Failure Pathogenesis",
+        },
+      );
+      const { fetcher, calls } = createFetcher({
+        fetchJSON: async (url) => {
+          if (url.includes("api.biorxiv.org")) {
+            return { collection: [{ published: "NA" }] };
+          }
+          if (url.includes("api.openalex.org")) {
+            return {
+              doi: "https://doi.org/10.1038/s41586-024-08085-6",
+              type: "article",
+            };
+          }
+          throw new Error(`unexpected fallback query: ${url}`);
+        },
+      });
+      const paper = await runFinder(new PaperFinder(item, fetcher));
+      assert.deepEqual(paper, {
+        doi: "10.1038/s41586-024-08085-6",
+        title: "Published PDF",
+      });
+      assert.deepEqual(
+        calls.map((c) => new URL(c.url).hostname),
+        ["api.biorxiv.org", "api.openalex.org"],
+      );
     });
   });
 
@@ -1527,7 +1741,7 @@ describe("paper-finder", function () {
         });
         assert.deepEqual(
           calls.map((c) => c.type),
-          ["text", "json", "json", "json", "json", "text"],
+          ["text", "json", "json", "json", "json", "json", "text"],
         );
       });
 
@@ -1559,11 +1773,11 @@ describe("paper-finder", function () {
           url: "https://arxiv.org/abs/2409.11321",
           title: "v2 PDF",
         });
-        // relatedDOI's text call, the four JSON sources, and arXivPDF's
+        // relatedDOI's text call, the five JSON sources, and arXivPDF's
         // abstract-page fetch all run as part of one resumable pipeline.
         assert.deepEqual(
           calls.map((c) => c.type),
-          ["text", "json", "json", "json", "json", "text"],
+          ["text", "json", "json", "json", "json", "json", "text"],
         );
       });
     });

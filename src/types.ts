@@ -1,6 +1,7 @@
 /** Every source the update pipeline can query. */
 export const SOURCE_KEYS = [
   "relatedDOI",
+  "openAlex",
   "semanticScholar",
   "dblp",
   "pubMed",

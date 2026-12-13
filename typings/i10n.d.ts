@@ -32,6 +32,7 @@ export type FluentMessageId =
   | 'pref-source-crossref-email-desc'
   | 'pref-source-dblp'
   | 'pref-source-doi'
+  | 'pref-source-openAlex'
   | 'pref-source-pubmed'
   | 'pref-source-semanticScholar'
   | 'pref-source-semanticScholar-apiKey'

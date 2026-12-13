@@ -10,6 +10,7 @@ import { setPluginPref } from "@test/helpers";
 /** Update sources toggleable via the `updateSource.*` prefs. */
 export const UPDATE_SOURCES = [
   "doi",
+  "openAlex",
   "semanticScholar",
   "dblp",
   "pubmed",

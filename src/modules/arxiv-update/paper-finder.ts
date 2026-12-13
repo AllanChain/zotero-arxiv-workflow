@@ -239,7 +239,17 @@ export class PaperFinder {
       throw new Error(`${this.preprintURL} is not a valid preprint server URL`);
     }
     this.preprintServer = server;
-    this.preprintDOI = cleanDOI(preprintItem.getField("DOI"));
+    const itemDOI = cleanDOI(preprintItem.getField("DOI"));
+    if (server === "biorxiv" || server === "medrxiv") {
+      this.preprintDOI = extractBioMedRxivDOI(this.preprintURL, itemDOI);
+    } else if (server === "arxiv") {
+      const arxivID = safeURL(this.preprintURL)?.pathname.match(
+        /\/(?:abs|pdf|html)\/(?<id>(?:[a-z][a-z.-]*\/\d{7}|\d{4}\.\d{4,5}))(?:v\d+)?(?:\.pdf)?\/?$/i,
+      )?.groups?.id;
+      this.preprintDOI = arxivID ? `10.48550/arXiv.${arxivID}` : itemDOI;
+    } else {
+      this.preprintDOI = itemDOI;
+    }
     this.firstAuthor = preprintItem.getCreators()[0]?.lastName;
     this.preprintYear = preprintItem.getField("year");
   }
@@ -260,6 +270,11 @@ export class PaperFinder {
         name: "relatedDOI",
         enabled: getPref("updateSource.doi"),
         run: () => this.relatedDOI(),
+      },
+      {
+        name: "openAlex",
+        enabled: getPref("updateSource.openAlex"),
+        run: () => this.openAlex(),
       },
       {
         name: "semanticScholar",
@@ -351,10 +366,7 @@ export class PaperFinder {
       const doi = cleanDOI(doiMatch?.groups?.doi);
       return doi ? [{ doi, title: "Published PDF" }] : [];
     } else if (server === "biorxiv" || server === "medrxiv") {
-      const preprintDOI = extractBioMedRxivDOI(
-        this.preprintURL,
-        this.preprintDOI,
-      );
+      const preprintDOI = this.preprintDOI;
       if (!preprintDOI) return [];
       const apiURL = `https://api.${server}.org/details/${server}/${preprintDOI}`;
       const json = await this.fetch.fetchJSON<{
@@ -378,6 +390,53 @@ export class PaperFinder {
     } else {
       return [];
     }
+  }
+
+  /**
+   * Look up the published DOI on OpenAlex by the preprint's DOI. OpenAlex
+   * merges preprints with their published versions into a single Work, so
+   * even renamed journal articles resolve without a title search.
+   */
+  async openAlex(): Promise<PaperIdentifier[]> {
+    const preprintDOI = this.preprintDOI;
+    if (!preprintDOI) return [];
+    const encodedDOI = preprintDOI.split("/").map(encodeURIComponent).join("/");
+    const apiURL = `https://api.openalex.org/works/https://doi.org/${encodedDOI}?select=doi,type`;
+    let json: { doi?: unknown; type?: unknown };
+    try {
+      json = await this.fetch.fetchJSON<{ doi?: unknown; type?: unknown }>(
+        apiURL,
+      );
+    } catch (e) {
+      const err =
+        e && typeof e === "object"
+          ? (e as { status?: unknown; xmlhttp?: { status?: unknown } })
+          : undefined;
+      if (err?.status === 404 || err?.xmlhttp?.status === 404) return [];
+      throw e;
+    }
+    const ignoredTypes = new Set([
+      "preprint",
+      "dataset",
+      "erratum",
+      "retraction",
+      "paratext",
+    ]);
+    if (
+      typeof json?.type === "string" &&
+      ignoredTypes.has(json.type.toLowerCase())
+    ) {
+      return [];
+    }
+    const doi = cleanDOI(json?.doi);
+    if (
+      !doi ||
+      doi.toLowerCase() === preprintDOI.toLowerCase() ||
+      doi.toLowerCase().includes("arxiv")
+    ) {
+      return [];
+    }
+    return [{ doi, title: "Published PDF" }];
   }
 
   async semanticScholar(): Promise<PaperIdentifier[]> {

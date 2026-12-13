@@ -13,6 +13,7 @@ declare namespace _ZoteroTypes {
       "features.preferPDF": boolean;
       "features.updatePDF": boolean;
       "updateSource.doi": boolean;
+      "updateSource.openAlex": boolean;
       "updateSource.semanticScholar": boolean;
       "updateSource.semanticScholar.apiKey": string;
       "updateSource.dblp": boolean;

@@ -44,6 +44,7 @@ drawer-close = 关闭
 
 source-name =
   .relatedDOI = 相关 DOI
+  .openAlex = OpenAlex
   .semanticScholar = Semantic Scholar
   .dblp = DBLP
   .pubMed = PubMed

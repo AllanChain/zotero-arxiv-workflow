@@ -170,10 +170,11 @@ If you have a preprint item and want to find if it has been published in a journ
 
 1. Published versions by trying:
    1. Related DOI from the preprint server ([arXiv](https://arxiv.org), [bioRxiv](https://www.biorxiv.org), [medRxiv](https://www.medrxiv.org), [chemRxiv](https://chemrxiv.org)), which may be updated if the paper got published
-   2. [Semantic Scholar](https://www.semanticscholar.org) API
-   3. [DBLP](https://dblp.org) API
-   4. [PubMed](https://pubmed.ncbi.nlm.nih.gov) API
-   5. [Crossref](https://www.crossref.org) API — adding a contact email in the plugin settings is recommended, as Crossref asks API users to identify themselves so it can give them more reliable service (the "polite pool")
+   2. [OpenAlex](https://openalex.org) API
+   3. [Semantic Scholar](https://www.semanticscholar.org) API
+   4. [DBLP](https://dblp.org) API
+   5. [PubMed](https://pubmed.ncbi.nlm.nih.gov) API
+   6. [Crossref](https://www.crossref.org) API — adding a contact email in the plugin settings is recommended, as Crossref asks API users to identify themselves so it can give them more reliable service (the "polite pool")
 
    DBLP, PubMed, and Crossref are matched by title, so a paper the publisher renamed can still be found — when it is, the plugin asks you before merging (see below).
 

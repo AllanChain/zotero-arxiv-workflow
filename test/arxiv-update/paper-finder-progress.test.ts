@@ -41,6 +41,7 @@ describe("paper-finder progress", function () {
     // must report exactly once that it started and once that it ended.
     for (const key of [
       "relatedDOI",
+      "openAlex",
       "semanticScholar",
       "dblp",
       "pubMed",
@@ -53,6 +54,7 @@ describe("paper-finder progress", function () {
 
   it("reports nothing for disabled sources", async function () {
     setPluginPref("updateSource.doi", false);
+    setPluginPref("updateSource.openAlex", false);
     setPluginPref("updateSource.semanticScholar", false);
     setPluginPref("updateSource.arXiv", false);
     const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
