@@ -21,7 +21,7 @@ export interface ImportTarget {
   collections: number[];
 }
 
-async function createItemByZotero(
+export async function createItemByZotero(
   paper: PaperIdentifier,
   target: ImportTarget,
   fetcher: Fetcher,
@@ -30,8 +30,6 @@ async function createItemByZotero(
   if (paper.doi) {
     translate = new Zotero.Translate.Search();
     translate.setIdentifier({ DOI: paper.doi });
-    const translators = await translate.getTranslators();
-    translate.setTranslator(translators);
   } else if (paper.url) {
     translate = new Zotero.Translate.Web();
     // Imports can re-hit a host (e.g. the DBLP BibTeX view used for
@@ -45,11 +43,15 @@ async function createItemByZotero(
       xhr.responseURL || paper.url,
     );
     translate.setDocument(doc);
-    const translators = await translate.getTranslators();
-    translate.setTranslator(translators);
   } else {
     return false;
   }
+  const translators = await translate.getTranslators();
+  // Zotero's Translate.Base#translate() leaves its returned promise
+  // unsettled when invoked with an empty translator list and re-detection
+  // also finds none.
+  if (!translators?.length) return false;
+  translate.setTranslator(translators);
   const items = await translate.translate({
     libraryID: target.libraryID,
     collections: target.collections,

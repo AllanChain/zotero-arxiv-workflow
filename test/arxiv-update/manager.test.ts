@@ -2,6 +2,7 @@ import { assert } from "chai";
 import PQueue from "p-queue";
 import type Addon from "@/addon";
 import {
+  createItemByZotero,
   type ImportTarget,
   UpdateManager,
 } from "@/modules/arxiv-update/manager";
@@ -605,6 +606,40 @@ describe("update-manager", function () {
       await queue.onIdle();
 
       assert.equal(manager.getRow(item.id)?.status, before);
+    });
+  });
+
+  describe("createItemByZotero", function () {
+    it("returns false when no search translator matches an invalid DOI", async function () {
+      const { fetcher, calls } = createFetcher();
+      const created = await createItemByZotero(
+        { doi: "NA", title: "Published PDF" },
+        { libraryID: Zotero.Libraries.userLibraryID, collections: [] },
+        fetcher,
+      );
+      assert.isFalse(created);
+      assert.lengthOf(calls, 0);
+    });
+
+    it("returns false when no web translator matches a page URL", async function () {
+      const url = "https://example.invalid/no-translator";
+      const { fetcher, calls } = createFetcher({
+        request: async () =>
+          ({
+            response: new DOMParser().parseFromString(
+              "<html><body>No metadata</body></html>",
+              "text/html",
+            ),
+            responseURL: url,
+          }) as unknown as XMLHttpRequest,
+      });
+      const created = await createItemByZotero(
+        { url, title: "Published PDF" },
+        { libraryID: Zotero.Libraries.userLibraryID, collections: [] },
+        fetcher,
+      );
+      assert.isFalse(created);
+      assert.deepEqual(calls, [{ type: "request", url }]);
     });
   });
 });
