@@ -21,6 +21,7 @@ declare namespace _ZoteroTypes {
       "updateSource.crossref": boolean;
       "updateSource.crossref.email": string;
       "updateSource.arXiv": boolean;
+      "updateSource.arXiv.alwaysCheck": boolean;
       "mergePreferJournalPDF": boolean;
       "merge.reservedKeys": string;
       "merge.arXivExtra": boolean;

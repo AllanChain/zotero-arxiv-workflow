@@ -27,6 +27,7 @@ export type FluentMessageId =
   | 'pref-merge-trashUnannotatedPDF'
   | 'pref-source'
   | 'pref-source-arXiv'
+  | 'pref-source-arXiv-alwaysCheck'
   | 'pref-source-crossref'
   | 'pref-source-crossref-email'
   | 'pref-source-crossref-email-desc'

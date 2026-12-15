@@ -1,17 +1,14 @@
 import { assert } from "chai";
 import {
   PaperFinder,
+  extractArXivPDFURL,
   extractBioMedRxivDOI,
   extractOnlineVersion,
   extractPDFVersion,
   isKnownPreprintURL,
   localarXivVersion,
 } from "@/modules/arxiv-update/paper-finder";
-import {
-  PaperIdentifier,
-  isTentativePaperIdentifier,
-  TentativePaperIdentifier,
-} from "@/types";
+import { isTentativePaperIdentifier, TentativePaperIdentifier } from "@/types";
 import { FUZZY_TITLE_THRESHOLD } from "@/utils/title-match";
 import { clearLibrary, getPlugin, setPluginPref } from "@test/helpers";
 import {
@@ -22,17 +19,6 @@ import {
   createSOAPPreprint,
   resetUpdateSourcePrefs,
 } from "./helpers";
-
-// Run a finder pipeline to its first outcome: the final paper, the tentative
-// candidate awaiting confirmation, or undefined. Tests that need to inspect
-// the pause itself can drive `finder.find()` directly instead of using this
-// helper.
-async function runFinder(
-  finder: PaperFinder,
-): Promise<PaperIdentifier | undefined> {
-  const step = await finder.find().next();
-  return step.value;
-}
 
 describe("paper-finder", function () {
   this.timeout(30000);
@@ -250,6 +236,37 @@ describe("paper-finder", function () {
 
     it("returns undefined when the page has no version", function () {
       assert.isUndefined(extractOnlineVersion("<html>not found</html>"));
+    });
+  });
+
+  describe("extractArXivPDFURL", function () {
+    it("extracts citation_pdf_url from meta tags", function () {
+      assert.equal(
+        extractArXivPDFURL(
+          '<meta name="citation_pdf_url" content="https://arxiv.org/pdf/2409.11321" />',
+        ),
+        "https://arxiv.org/pdf/2409.11321",
+      );
+      assert.equal(
+        extractArXivPDFURL(
+          "<meta content='https://arxiv.org/pdf/hep-th/9901001' name='citation_pdf_url'>",
+        ),
+        "https://arxiv.org/pdf/hep-th/9901001",
+      );
+    });
+
+    it("returns undefined when the meta tag is missing or invalid", function () {
+      assert.isUndefined(extractArXivPDFURL("<html></html>"));
+      assert.isUndefined(
+        extractArXivPDFURL(
+          '<meta name="citation_pdf_url" content="/pdf/2409.11321" />',
+        ),
+      );
+      assert.isUndefined(
+        extractArXivPDFURL(
+          '<meta name="citation_pdf_url" content="not a url" />',
+        ),
+      );
     });
   });
 
@@ -1212,13 +1229,25 @@ describe("paper-finder", function () {
     it("returns the download candidate when there is no local PDF", async function () {
       const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
       const { fetcher } = createFetcher({
-        fetchText: async () => "<html><strong>[v2]</strong></html>",
+        fetchText: async () =>
+          '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/1234.5678" /><strong>[v2]</strong></html>',
       });
       const paper = await new PaperFinder(item, fetcher).arXivPDF();
       assert.deepEqual(paper, {
         url: "https://arxiv.org/abs/1234.5678",
-        title: "v2 PDF",
+        pdfUrl: "https://arxiv.org/pdf/1234.5678",
+        title: "arXiv v2 PDF",
       });
+    });
+
+    it("returns undefined when the abstract page omits citation_pdf_url", async function () {
+      const item = await createPreprintItem(
+        "https://arxiv.org/abs/2409.11321v1",
+      );
+      const { fetcher } = createFetcher({
+        fetchText: async () => "<html><strong>[v3]</strong></html>",
+      });
+      assert.isUndefined(await new PaperFinder(item, fetcher).arXivPDF());
     });
 
     it("returns undefined when the abstract page has no version", async function () {
@@ -1239,13 +1268,13 @@ describe("paper-finder", function () {
     });
   });
 
-  describe("find", function () {
+  describe("findPublished", function () {
     it("returns the first hit and short-circuits later finders", async function () {
       const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
       const { fetcher, calls } = createFetcher({
         fetchText: async () => '<html data-doi="10.1000/published"></html>',
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.1000/published",
         title: "Published PDF",
@@ -1265,7 +1294,7 @@ describe("paper-finder", function () {
             ? { externalIds: { DOI: "10.1000/published" } }
             : {},
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.1000/published",
         title: "Published PDF",
@@ -1306,7 +1335,7 @@ describe("paper-finder", function () {
           },
         }),
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.1000/published",
         title: "Published PDF",
@@ -1323,7 +1352,7 @@ describe("paper-finder", function () {
         },
         fetchJSON: async () => ({ externalIds: { DOI: "10.1000/published" } }),
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.1000/published",
         title: "Published PDF",
@@ -1333,10 +1362,10 @@ describe("paper-finder", function () {
     it("returns undefined when no finder succeeds", async function () {
       const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
       const { fetcher, calls } = createFetcher();
-      assert.isUndefined(await runFinder(new PaperFinder(item, fetcher)));
+      assert.isUndefined(await new PaperFinder(item, fetcher).findPublished());
       assert.deepEqual(
         calls.map((c) => c.type),
-        ["text", "json", "json", "json", "json", "json", "text"],
+        ["text", "json", "json", "json", "json", "json"],
       );
     });
 
@@ -1362,7 +1391,7 @@ describe("paper-finder", function () {
               }
             : {},
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.5555/soap-crossref",
         title: "Published PDF",
@@ -1414,7 +1443,7 @@ describe("paper-finder", function () {
           return {};
         },
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.1038/s41592-023-02026-3",
         title: "Published PDF",
@@ -1445,7 +1474,7 @@ describe("paper-finder", function () {
           throw new Error(`unexpected fallback query: ${url}`);
         },
       });
-      const paper = await runFinder(new PaperFinder(item, fetcher));
+      const paper = await new PaperFinder(item, fetcher).findPublished();
       assert.deepEqual(paper, {
         doi: "10.1038/s41586-024-08085-6",
         title: "Published PDF",
@@ -1454,6 +1483,56 @@ describe("paper-finder", function () {
         calls.map((c) => new URL(c.url).hostname),
         ["api.biorxiv.org", "api.openalex.org"],
       );
+    });
+  });
+
+  describe("findArXiv", function () {
+    it("reuses cached arXiv HTML fetched during findPublished", async function () {
+      const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
+      const { fetcher, calls } = createFetcher({
+        fetchText: async () =>
+          '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/1234.5678" /><strong>[v2]</strong></html>',
+        fetchJSON: async () => ({}),
+      });
+      const finder = new PaperFinder(item, fetcher);
+      assert.isUndefined(await finder.findPublished());
+      const arxiv = await finder.findArXiv();
+      assert.deepEqual(arxiv, {
+        url: "https://arxiv.org/abs/1234.5678",
+        pdfUrl: "https://arxiv.org/pdf/1234.5678",
+        title: "arXiv v2 PDF",
+      });
+      assert.lengthOf(
+        calls.filter((c) => c.type === "text"),
+        1,
+      );
+    });
+
+    it("retries arXiv HTML fetch when an earlier relatedDOI fetch failed", async function () {
+      const item = await createPreprintItem("https://arxiv.org/abs/1234.5678");
+      let textAttempts = 0;
+      const { fetcher, calls } = createFetcher({
+        fetchText: async () => {
+          textAttempts++;
+          if (textAttempts === 1) {
+            throw new Error("transient network error");
+          }
+          return '<html><meta name="citation_pdf_url" content="https://arxiv.org/pdf/1234.5678" /><strong>[v2]</strong></html>';
+        },
+        fetchJSON: async () => ({}),
+      });
+      const finder = new PaperFinder(item, fetcher);
+      assert.isUndefined(await finder.findPublished());
+      const arxiv = await finder.findArXiv();
+      assert.lengthOf(
+        calls.filter((c) => c.type === "text"),
+        2,
+      );
+      assert.deepEqual(arxiv, {
+        url: "https://arxiv.org/abs/1234.5678",
+        pdfUrl: "https://arxiv.org/pdf/1234.5678",
+        title: "arXiv v2 PDF",
+      });
     });
   });
 
@@ -1652,7 +1731,7 @@ describe("paper-finder", function () {
       });
     });
 
-    describe("find with fuzzy candidates", function () {
+    describe("findPublished with fuzzy candidates", function () {
       it("lets a definitive result from a later source beat an earlier fuzzy one", async function () {
         const item = await createSOAPPreprint(undefined, {
           date: "2024-09-17",
@@ -1677,7 +1756,7 @@ describe("paper-finder", function () {
             };
           },
         });
-        const paper = await runFinder(new PaperFinder(item, fetcher));
+        const paper = await new PaperFinder(item, fetcher).findPublished();
         assert.deepEqual(paper, {
           doi: "10.5555/definitive",
           title: "Published PDF",
@@ -1717,67 +1796,12 @@ describe("paper-finder", function () {
             };
           },
         });
-        const paper = await runFinder(new PaperFinder(item, fetcher));
+        const paper = await new PaperFinder(item, fetcher).findPublished();
         assert.ok(isTentativePaperIdentifier(paper));
         assert.equal((paper as TentativePaperIdentifier).doi, "10.5555/pubmed");
         assert.equal(
           (paper as TentativePaperIdentifier).candidate.source,
           "PubMed",
-        );
-      });
-
-      it("runs the arXiv self-update last when no candidate exists", async function () {
-        const item = await createSOAPPreprint(undefined, {
-          date: "2024-09-17",
-        });
-        const { fetcher, calls } = createFetcher({
-          fetchText: async () => "<html><strong>[v2]</strong></html>",
-          fetchJSON: async () => ({}),
-        });
-        const paper = await runFinder(new PaperFinder(item, fetcher));
-        assert.deepEqual(paper, {
-          url: "https://arxiv.org/abs/2409.11321",
-          title: "v2 PDF",
-        });
-        assert.deepEqual(
-          calls.map((c) => c.type),
-          ["text", "json", "json", "json", "json", "json", "text"],
-        );
-      });
-
-      it("continues to the arXiv self-update after the tentative candidate is skipped", async function () {
-        const item = await createSOAPPreprint(undefined, {
-          date: "2024-09-17",
-        });
-        const { fetcher, calls } = createFetcher({
-          fetchText: async () => "<html><strong>[v2]</strong></html>",
-          fetchJSON: async (url) => {
-            if (url.includes("semanticscholar")) return {};
-            if (url.includes("dblp")) {
-              return { result: { hits: { hit: [createDBLPFuzzyHit()] } } };
-            }
-            return {};
-          },
-        });
-        const iterator = new PaperFinder(item, fetcher).find();
-        const first = await iterator.next();
-        assert.isFalse(
-          first.done,
-          "tentative candidate should pause the pipeline",
-        );
-        const paper = first.value;
-        assert.ok(isTentativePaperIdentifier(paper));
-        // Resuming the pipeline means the candidate was rejected.
-        const second = await iterator.next();
-        assert.deepEqual(second.value, {
-          url: "https://arxiv.org/abs/2409.11321",
-          title: "v2 PDF",
-        });
-        // relatedDOI's text call, the five JSON sources, and arXivPDF's
-        // abstract-page fetch all run as part of one resumable pipeline.
-        assert.deepEqual(
-          calls.map((c) => c.type),
-          ["text", "json", "json", "json", "json", "json", "text"],
         );
       });
     });

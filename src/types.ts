@@ -44,6 +44,14 @@ export type PaperIdentifier = PaperTarget & {
   title: string;
 } & ({ tentative?: false } | { tentative: true; candidate: CandidateInfo });
 
+/** A newer arXiv revision discovered by the arXiv version check. */
+export type ArXivPaperIdentifier = {
+  doi?: never;
+  url: string;
+  pdfUrl: string;
+  title: string;
+};
+
 /** A `PaperIdentifier` that is known to be a fuzzy (tentative) match. */
 export type TentativePaperIdentifier = PaperTarget & {
   title: string;
@@ -57,20 +65,6 @@ export function isTentativePaperIdentifier(
 ): paper is TentativePaperIdentifier {
   return paper?.tentative === true;
 }
-
-/**
- * A resumable paper-finding pipeline. It yields each tentative candidate
- * that needs user confirmation and returns the final importable paper (or
- * undefined) when the pipeline is exhausted. Resuming the pipeline with
- * `next()` means the yielded candidate was rejected, so the remaining stages
- * run; a confirmed candidate is imported directly by the caller and never
- * resumes the pipeline.
- */
-export type FinderIterator = AsyncGenerator<
-  TentativePaperIdentifier,
-  PaperIdentifier | undefined,
-  void
->;
 
 export type UpdateStatus =
   | "pending"

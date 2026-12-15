@@ -3,3 +3,7 @@
   text-align: end;
   margin-top: 1em;
 }
+
+.sub-pref {
+  margin-inline-start: 20px;
+}

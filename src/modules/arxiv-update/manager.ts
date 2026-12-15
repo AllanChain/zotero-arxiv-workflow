@@ -5,12 +5,13 @@ import { arXivMerge } from "../arxiv-merge";
 import { type Fetcher, defaultFetcher } from "./fetcher";
 import { PaperFinder } from "./paper-finder";
 import {
-  FinderIterator,
+  ArXivPaperIdentifier,
   PaperIdentifier,
   SourceCheck,
   TentativePaperIdentifier,
   UpdateStatus,
   UpdateTableData,
+  isTentativePaperIdentifier,
 } from "../../types";
 import { simplifyUpdateStatus, sortByStatusPriority } from "./status";
 
@@ -61,6 +62,21 @@ export async function createItemByZotero(
   return items[0];
 }
 
+async function downloadArXivPDFByZotero(
+  targetItem: Zotero.Item,
+  arxiv: ArXivPaperIdentifier,
+): Promise<Zotero.Item | false> {
+  return Zotero.Attachments.importFromURL({
+    libraryID: targetItem.libraryID,
+    parentItemID: targetItem.id,
+    url: arxiv.pdfUrl,
+    title: arxiv.title,
+    contentType: "application/pdf",
+    renameIfAllowedType: true,
+    referrer: arxiv.url,
+  });
+}
+
 /**
  * Injectable seams for UpdateManager. Production uses the defaults (the
  * production fetcher and the translator-based import); tests pass stubs so
@@ -78,23 +94,36 @@ export interface UpdateManagerOptions {
     target: ImportTarget,
     fetcher: Fetcher,
   ) => Promise<Zotero.Item | false>;
+  /**
+   * Downloads the arXiv PDF attachment onto the target item. Defaults to
+   * `downloadArXivPDFByZotero` (`Zotero.Attachments.importFromURL`).
+   */
+  downloadArXivPDF?: (
+    targetItem: Zotero.Item,
+    arxiv: ArXivPaperIdentifier,
+  ) => Promise<Zotero.Item | false>;
 }
 
 /** Options of one queued update task. */
 type TaskOptions = {
-  /** Import this paper directly instead of running the finder (confirm). */
-  paper?: PaperIdentifier;
-  /** Resume this finder where it paused (skip). */
-  iterator?: FinderIterator;
-  /** Message shown when the finder ends without a paper. */
-  noPaperMessage?: string;
+  /** Continue a parked task after user confirmation or skip. */
+  resolved?: {
+    published?: PaperIdentifier;
+    finder: PaperFinder;
+    noPaperMessage?: string;
+  };
 };
 
-/** A paused review: the candidate the user is confirming, and the finder to resume on skip. */
+/** At least one update source (published record, newer arXiv PDF, or both). */
+type ResolvedUpdate =
+  | { published: PaperIdentifier; arxiv?: ArXivPaperIdentifier }
+  | { published?: undefined; arxiv: ArXivPaperIdentifier };
+
+/** A paused review: the candidate the user is confirming, and the finder for the arXiv check. */
 type Review = {
   item: Zotero.Item;
   paper: TentativePaperIdentifier;
-  iterator: FinderIterator;
+  finder: PaperFinder;
 };
 
 /**
@@ -114,6 +143,9 @@ export class UpdateManager {
   private tableData: UpdateTableData[] = [];
   private readonly fetcher: Fetcher;
   private readonly createItem: NonNullable<UpdateManagerOptions["createItem"]>;
+  private readonly downloadArXivPDF: NonNullable<
+    UpdateManagerOptions["downloadArXivPDF"]
+  >;
   /**
    * Paused reviews keyed by item id; a row is in `needs-confirmation` iff
    * it has an entry. Read-only by convention — entries are created by the
@@ -127,6 +159,8 @@ export class UpdateManager {
   ) {
     this.fetcher = options.fetcher ?? defaultFetcher;
     this.createItem = options.createItem ?? createItemByZotero;
+    this.downloadArXivPDF =
+      options.downloadArXivPDF ?? downloadArXivPDFByZotero;
   }
 
   /** The canonical row list. Read-only by convention; mutate through the methods here. */
@@ -211,30 +245,33 @@ export class UpdateManager {
   }
 
   /**
-   * Confirm the paused candidate: import exactly what the user approved.
-   * The paused finder is discarded — resuming it is only meaningful when
-   * the candidate was rejected (see skip). The import runs through the
+   * Confirm the paused candidate: run the arXiv version check if configured,
+   * then apply the user-approved published paper. The import runs through the
    * queue so it stays throttled with the other tasks.
    */
   async confirm(id: number) {
     const review = this.reviews.get(id);
     if (!review) return;
     this.reviews.delete(id);
-    this.runTask(review.item, { paper: review.paper });
+    this.runTask(review.item, {
+      resolved: { published: review.paper, finder: review.finder },
+    });
   }
 
   /**
-   * Skip the paused candidate: resume the finder, which decides what to try
-   * next (currently the arXiv self-update, but the manager does not need to
-   * know the stage list).
+   * Skip the paused candidate: fall back to the arXiv self-update if enabled,
+   * without a published paper.
    */
   async skip(id: number) {
     const review = this.reviews.get(id);
     if (!review) return;
     this.reviews.delete(id);
     this.runTask(review.item, {
-      iterator: review.iterator,
-      noPaperMessage: getString("review-message", "skipped"),
+      resolved: {
+        published: undefined,
+        finder: review.finder,
+        noPaperMessage: getString("review-message", "skipped"),
+      },
     });
   }
 
@@ -262,36 +299,31 @@ export class UpdateManager {
   ) {
     ztoolkit.log(`Update task started for "${preprintItem.getDisplayTitle()}"`);
     try {
-      // The confirm path imports an already-chosen paper; only a fresh run
-      // "finds". Reporting finding-update here would flash on every confirm.
-      if (options.paper) {
-        await this.importPaper(preprintItem, options.paper, reportProgress);
+      if (options.resolved) {
+        await this.finishUpdate(
+          preprintItem,
+          options.resolved.finder,
+          options.resolved.published,
+          reportProgress,
+          options.resolved.noPaperMessage,
+        );
         return;
       }
       reportProgress("finding-update");
-      const iterator =
-        options.iterator ??
-        new PaperFinder(preprintItem, this.fetcher).find((check) =>
-          this.recordSource(preprintItem.id, check),
-        );
-      const step = await iterator.next();
-      if (!step.done) {
-        // The finder paused for confirmation; park the candidate and the
-        // finder until the user confirms or skips.
+      const finder = new PaperFinder(preprintItem, this.fetcher);
+      const published = await finder.findPublished((check) =>
+        this.recordSource(preprintItem.id, check),
+      );
+      if (isTentativePaperIdentifier(published)) {
+        // Park the candidate and the finder until the user confirms or skips.
         this.reviews.set(preprintItem.id, {
           item: preprintItem,
-          paper: step.value,
-          iterator,
+          paper: published,
+          finder,
         });
         return reportProgress("needs-confirmation");
       }
-      if (!step.value) {
-        return reportProgress(
-          "up-to-date",
-          options.noPaperMessage ?? this.sourcesFailedMessage(preprintItem.id),
-        );
-      }
-      await this.importPaper(preprintItem, step.value, reportProgress);
+      await this.finishUpdate(preprintItem, finder, published, reportProgress);
     } catch (err) {
       ztoolkit.log(err);
       reportProgress(
@@ -306,6 +338,44 @@ export class UpdateManager {
   }
 
   /**
+   * Check arXiv when no published version was found or when
+   * `updateSource.arXiv.alwaysCheck` is enabled, then apply whatever updates
+   * were found.
+   */
+  private async finishUpdate(
+    preprintItem: Zotero.Item,
+    finder: PaperFinder,
+    published: PaperIdentifier | undefined,
+    reportProgress: ReportProgress,
+    noPaperMessage?: string,
+  ) {
+    const report = (check: SourceCheck) =>
+      this.recordSource(preprintItem.id, check);
+    const shouldCheckArXiv =
+      getPref("updateSource.arXiv") &&
+      (!published || getPref("updateSource.arXiv.alwaysCheck"));
+    let arxiv: ArXivPaperIdentifier | undefined;
+    if (shouldCheckArXiv) {
+      if (this.getRow(preprintItem.id)?.status !== "finding-update") {
+        reportProgress("finding-update");
+      }
+      arxiv = await finder.findArXiv(report);
+    }
+    const update: ResolvedUpdate | undefined = published
+      ? { published, arxiv }
+      : arxiv
+        ? { arxiv }
+        : undefined;
+    if (!update) {
+      return reportProgress(
+        "up-to-date",
+        noPaperMessage ?? this.sourcesFailedMessage(preprintItem.id),
+      );
+    }
+    await this.applyUpdate(preprintItem, update, reportProgress);
+  }
+
+  /**
    * "Some sources failed" when the run ended without a paper but a source
    * errored, so an empty result is not mistaken for a clean miss.
    */
@@ -316,38 +386,41 @@ export class UpdateManager {
     return failed ? getString("update-message", "sources-failed") : undefined;
   }
 
-  /** Import, merge, and report progress for a final paper. */
-  private async importPaper(
+  /** Import metadata, download published and/or arXiv PDFs, and merge. */
+  private async applyUpdate(
     preprintItem: Zotero.Item,
-    paper: PaperIdentifier,
+    update: ResolvedUpdate,
     reportProgress: ReportProgress,
   ) {
+    const metadataSource = update.published ? update.published : update.arxiv;
+    const { published, arxiv } = update;
     reportProgress("downloading-metadata");
-    const journalItem = await this.createItem(
-      paper,
+    const targetItem = await this.createItem(
+      metadataSource,
       {
         libraryID: preprintItem.libraryID,
         collections: preprintItem.getCollections(),
       },
       this.fetcher,
     );
-    if (!journalItem) return reportProgress("download-error");
-    await journalItem.saveTx();
+    if (!targetItem) return reportProgress("download-error");
+    await targetItem.saveTx();
 
     let hasErrorDownloadingPDF = false;
     if (
+      published &&
       getPref("downloadJournalPDF") &&
-      Zotero.Attachments.canFindPDFForItem(journalItem)
+      Zotero.Attachments.canFindPDFForItem(targetItem)
     ) {
       reportProgress("downloading-pdf");
       try {
         const attachment = await Zotero.Attachments.addAvailableFile(
-          journalItem,
+          targetItem,
           // Only download from publisher
           { methods: ["doi"] },
         );
         if (attachment) {
-          attachment.setField("title", paper.title);
+          attachment.setField("title", published.title);
           await attachment.saveTx();
         } else {
           hasErrorDownloadingPDF = true;
@@ -357,7 +430,21 @@ export class UpdateManager {
         hasErrorDownloadingPDF = true;
       }
     }
-    await arXivMerge.merge(preprintItem, journalItem, true);
+
+    if (arxiv) {
+      reportProgress("downloading-pdf");
+      try {
+        const attachment = await this.downloadArXivPDF(targetItem, arxiv);
+        if (!attachment) {
+          hasErrorDownloadingPDF = true;
+        }
+      } catch (e) {
+        ztoolkit.log("Error downloading arXiv PDF:", e);
+        hasErrorDownloadingPDF = true;
+      }
+    }
+
+    await arXivMerge.merge(preprintItem, targetItem, true);
 
     if (hasErrorDownloadingPDF) {
       reportProgress(
